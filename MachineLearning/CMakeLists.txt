@@ -1,6 +1,8 @@
 find_package(Qt5 REQUIRED COMPONENTS Core)
 
 add_executable(MachineLearning
+Operators/Operator.h
+Operators/Operator.cpp
 Layers/Conv2D.cpp
 Layers/Conv2D.h
 Layers/Layer.cpp
@@ -42,6 +44,7 @@ target_include_directories(MachineLearning PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/config
     ${CMAKE_CURRENT_SOURCE_DIR}/Dao
     ${CMAKE_CURRENT_SOURCE_DIR}/utils
+    ${CMAKE_CURRENT_SOURCE_DIR}/Operators
 )
 
 target_link_libraries(MachineLearning PRIVATE Matrix)

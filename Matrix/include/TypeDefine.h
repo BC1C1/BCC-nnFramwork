@@ -63,10 +63,10 @@ public:
 	Matrix() : data(new MatrixData(0, 0)) {}
 	Matrix(size_t row, size_t col) : data(new MatrixData(row, col)) {}
 	~Matrix() { deref(); }
-	Matrix(const Matrix& other) : data(other.data) {
+	Matrix(const Matrix& other) : data(other.data), is_transpose(other.is_transpose) {
 		ref();
 	}
-	Matrix(Matrix&& other) noexcept : data(other.data) {
+	Matrix(Matrix&& other) noexcept : data(other.data), is_transpose(other.is_transpose) {
 		other.data = nullptr;
 	}
 	Matrix& operator=(const Matrix& other) {
@@ -74,6 +74,7 @@ public:
 			return *this;
 		this->deref();
 		data = other.data;
+		is_transpose = other.is_transpose;
 		this->ref();
 		return *this;
 	}
@@ -82,6 +83,7 @@ public:
 			return *this;
 		this->deref();
 		data = other.data;
+		is_transpose = other.is_transpose;
 		other.data = nullptr;
 		return *this;
 	}
@@ -144,35 +146,35 @@ public:
 	}
 	// trans
 	// 通过算子实现，弃用
-	Matrix transpose() const
-	{
-		int64_t M = rows();
-		int64_t N = cols();
-		Matrix ret(N, M);
-
-		const float* src = data->data;
-		float* dst = ret.data->data;
-
-		const int64_t src_stride = cols();
-		const int64_t dst_stride = ret.cols();
-
-		constexpr int64_t tile = 16;
-
-#pragma omp parallel for num_threads(8) schedule(dynamic)
-		for (int64_t i0 = 0; i0 < M; i0 += tile) {
-			int64_t i1 = std::min(i0 + tile, M);
-			for (int64_t j0 = 0; j0 < N; j0 += tile) {
-				int64_t j1 = std::min(j0 + tile, N);
-				for (int64_t i = i0; i < i1; i++) {
-					const float* src_row = src + i * src_stride;
-					for (int64_t j = j0; j < j1; j++) {
-						dst[j * dst_stride + i] = src_row[j];
-					}
-				}
-			}
-		}
-		return ret;
-	}
+//	Matrix transpose() const
+//	{
+//		int64_t M = rows();
+//		int64_t N = cols();
+//		Matrix ret(N, M);
+//
+//		const float* src = data->data;
+//		float* dst = ret.data->data;
+//
+//		const int64_t src_stride = cols();
+//		const int64_t dst_stride = ret.cols();
+//
+//		constexpr int64_t tile = 16;
+//
+//#pragma omp parallel for num_threads(8) schedule(dynamic)
+//		for (int64_t i0 = 0; i0 < M; i0 += tile) {
+//			int64_t i1 = std::min(i0 + tile, M);
+//			for (int64_t j0 = 0; j0 < N; j0 += tile) {
+//				int64_t j1 = std::min(j0 + tile, N);
+//				for (int64_t i = i0; i < i1; i++) {
+//					const float* src_row = src + i * src_stride;
+//					for (int64_t j = j0; j < j1; j++) {
+//						dst[j * dst_stride + i] = src_row[j];
+//					}
+//				}
+//			}
+//		}
+//		return ret;
+//	}
 
 	Matrix sliceRowsByIndex(size_t* indexes_gpu, size_t n) const {
 		if (n == 0) return Matrix();
@@ -590,10 +592,17 @@ public:
 	//Matrix matmul(const Matrix& other) const {
 	//	return Matrix::matmul(*this, other);
 	//}
+	Matrix transpose() const {
+		Matrix ret(*this);
+		ret.is_transpose = !ret.is_transpose;
+		return ret;
+	}
+	bool isTransposed() const { return is_transpose; }
 private:
 	MatrixData* data;
 	static int64_t blocksize;
 	friend struct MatrixData;
+	bool is_transpose = false; // 这只是临时实现，已经打算重构这个类，此处为了MatmulOp路由
 private:
 	size_t index(size_t i, size_t j) const {
 		assert(i < rows() && j < cols() && "index out of range");
@@ -602,3 +611,9 @@ private:
 };
 
 
+struct ParamPtr {
+	Matrix* w;
+	Matrix* g;
+	Matrix* m;
+	Matrix* v;
+};

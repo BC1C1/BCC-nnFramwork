@@ -17,7 +17,7 @@ namespace cfg {
     constexpr float b2 = 0.999;
     constexpr float epsilon = 1e-8;
     constexpr size_t batchSize = 64;
-    constexpr int training_times = 1;
+    constexpr int training_times = 50;
 
     constexpr size_t testForTrain = 5000;
 

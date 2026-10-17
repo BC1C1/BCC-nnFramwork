@@ -6,6 +6,7 @@
 #include <curand.h>
 #include <thread>
 #include <mutex>
+#include <cassert>
 
 
 inline cudaStream_t& getStream() {

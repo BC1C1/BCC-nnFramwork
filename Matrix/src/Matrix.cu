@@ -114,6 +114,7 @@ extern "C" void launchElementwiseMulInPlace(float* ga, float* gb, size_t n) {
 // matmul_nn kernel
 __global__ void matmulNNKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
 	size_t M, size_t N, size_t K, const size_t BM, const size_t BN, const size_t BK) {
+	assert(BK % 4 == 0);
 	constexpr int reg_row = 2; constexpr int reg_col = 2; constexpr int reg_K = 4;
 	constexpr int ret_size = reg_row * reg_col;
 	constexpr int regA_size = reg_K * reg_row;
@@ -126,123 +127,103 @@ __global__ void matmulNNKernel(float* __restrict__ ga, float* __restrict__ gb, f
 		ret[i] = 0.0f;
 	}
 	auto TK = (K + BK - 1) / BK;
-	// 搬运阶段重新分配工作，我们有BM*BK+BK*BN个数据要搬运，期望每个线程尽可能参与工作
-	// 我预期每个线程搬运两个，BM=BK=BN=16，一共256个线程，512个数据
-	unsigned int tid = threadIdx.y * blockDim.x + threadIdx.x; // 当前线程的编号
-	unsigned int nthreads = blockDim.x * blockDim.y; // 一共有这么多
-	// 给矩阵的块编号，先按行增加，再按列增加，假设ga和gb是32*32的矩阵，那么每个都有4个块
-	// 从ga的第(0, 0)个块搬运到blocka，gb的第(0, 0)个块搬运到blockb，运完算加到gc的第(0, 0)个块
-	// 从ga的第(0, 1)个块搬运到blocka，gb的第(1, 0)个块搬运到blockb，运完算加到gc的第(0, 0)个块，得到第1个结果
-	// 从ga的第(0, 0)个块搬运到blocka，gb的第(0, 1)个块搬运到blockb，运完算加到gc的第(0, 1)个块
-	// 从ga的第(0, 1)个块搬运到blocka，gb的第(1, 1)个块搬运到blockb，运完算加到gc的第(0, 1)个块，得到第2个结果
-	// 从ga的第(1, 0)个块搬运到blocka，gb的第(0, 0)个块搬运到blockb，运完算加到gc的第(1, 0)个块
-	// 从ga的第(1, 1)个块搬运到blocka，gb的第(1, 0)个块搬运到blockb，运完算加到gc的第(1, 0)个块，得到第3个结果
-	// 从ga的第(1, 0)个块搬运到blocka，gb的第(0, 1)个块搬运到blockb，运完算加到gc的第(1, 1)个块
-	// 从ga的第(1, 1)个块搬运到blocka，gb的第(0, 0)个块搬运到blockb，运完算加到gc的第(1, 1)个块，得到第4个结果
-	// 从ga的第(i, k)个块搬运到blocka，gb的第(k, j)个块搬运到blockb，运完算加到gc的第(i, j)个块，得到第i * TN + j + 1个结果
-	// 想办法得到这里ijk的值，我才能知道我要搬运哪些
-	// 我干脆先硬编码，然后再慢慢想如何一般化
-	int ty = threadIdx.y;
-	int tx = threadIdx.x;
-	auto ti = blockIdx.y; 
-	auto tj = blockIdx.x;
+	unsigned int tid = threadIdx.y * blockDim.x + threadIdx.x; 
+	unsigned int nthreads = blockDim.x * blockDim.y; 
 	for (int tk = 0; tk < TK; tk++) {
-		// 现在只搬运
-		// 比如我现在正在搬第(0, 0)个a块和第(0, 0)个b块
-		// 对于我这个特定的线程，我的编号是0，我要搬的是a块的第0个和b块的第0个
-		// blocka[0] = ga[0 * K + 0];
-		// blockb[0] = gb[0 * N + 0];
-		// 一般化，我的编号是tid，我要搬的是第tid个
-		// blocka[tid] = ga[tid / BK * K + tid % BK];
-		// blockb[tid] = gb[tid / BN * N + tid % BN];
-		// 假如说其实我要搬运1024个，我就得跨过所有的编号去下一个
-		//for (size_t idx = tid; idx < BM * BK; idx += nthreads) {
-		//	blocka[idx] = ga[idx / BK * K + idx % BK];
-		//}
-		//for (size_t idx = tid; idx < BK * BN; idx += nthreads) {
-		//	blockb[idx] = gb[idx / BN * N + idx % BN];
-		//}
-		// 但是我打算搬第(0, 1)个a块和第(1, 0)个b块
-		//for (size_t idx = tid; idx < BM * BK; idx += nthreads) {
-		//	// a块是向右走的，所以加1在行上没有影响，在列上的影响是跨越BN列 <-- 这里有错误，A的形状混淆，是BK列
-		//	blocka[idx] = ga[idx / BK * K + (idx % BK + BN)];
-		//}
-		//for (size_t idx = tid; idx < BK * BN; idx += nthreads) {
-		//	// b块是向下走的，所以加1在列上没有影响，在行上的影响是跨越BM行 <-- 同上，这里是BK行
-		//	blockb[idx] = gb[(idx / BN + BM) * N + idx % BN];
-		//}
-		// 接着更一般化，打算搬第(0, tk)和(tk, 0)
-		//for (size_t idx = tid; idx < BM * BK; idx += nthreads) {
-		//	blocka[idx] = ga[(idx / BK) * K + (idx % BK + BN * tk)];
-		//}
-		//for (size_t idx = tid; idx < BK * BN; idx += nthreads) {
-		//	blockb[idx] = gb[(idx / BN + BM * tk) * N + idx % BN];
-		//}
-		// 继续一般化，刚才搞定了k的问题，如何搞定i和j的问题呢
-		// 其实搬到这里就足够算一次，我是说算第一个结果的第一部分
-		// 这意味着i和j只是标号，用于算某个偏移，而不是循环的一部分，到这里搬运就完成了
-		// 但是我必须知道i和j是怎么来的。有什么可以求得它们呢？
-		// i表示A矩阵的行块号，j表示B矩阵的列块号，哦，之前全局的i和j有办法，避免混淆把块的行号叫做ti，列号叫做tj
-		//unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
-		//unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
-		//auto ti = i / BM; auto tj = j / BN;
-		//for (size_t idx = tid; idx < BM * BK; idx += nthreads) {
-		//	// 这相当于给A矩阵一个向下的偏移，偏移量是ti*BM行
-		//	blocka[idx] = ga[((idx / BK) * K + (ti * BM)) + (idx % BK + BN * tk)];
-		//}
-		//for (size_t idx = tid; idx < BK * BN; idx += nthreads) {
-		//	// 同理，给B矩阵一个向右的偏移，偏移量是ti*BN列 <-- 错误，应该是tj
-		//	blockb[idx] = gb[(idx / BN + BM * tk) * N + (idx % BN + ti * BN)];
-		//}
-		// 更好的办法是人为规定一个块由一个block负责
-		//auto ti = blockIdx.y; auto tj = blockIdx.x;
-		//for (size_t idx = tid; idx < BM * BK; idx += nthreads) {
-		//	blocka[idx] = ga[((idx / BK + (ti * BM)) * K ) + (idx % BK + BN * tk)];
-		//}
-		//for (size_t idx = tid; idx < BK * BN; idx += nthreads) {
-		//	blockb[idx] = gb[(idx / BN + BM * tk) * N + (idx % BN + ti * BN)];
-		//}
-		// 这样就好了吗？总觉得可能没有这么规整，可能越界，因为最后的块可能不完整
-		// cpu版本上用stdmin来解决，这里填0
-
 		for (int idx = tid; idx < BM * BK; idx += nthreads) {
-			auto r = idx / BK + ti * BM;
+			auto r = idx / BK + blockIdx.y * BM;
 			auto c = idx % BK + BK * tk;
 			blocka[idx] = (r < M && c < K) ? ga[r * K + c] : 0.0f;
 		}
+		// 假设很完美
+		//for (int idx = tid; idx < BM * BK; idx += nthreads * 4) {
+		//	auto r = idx / BK + blockIdx.y * BM;
+		//	auto c = idx % BK + BK * tk;
+		//	float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
+		//	reinterpret_cast<float4*>(blocka + idx)[0] = val;
+		//}
+		// 考虑右边界，约束1：c+4<K 约束2：c+4<BK*(tk+1).
+		// 我们假设填充0，那么约束2更硬，实际上没有填0，假设1不成立，那么不需要判2
+		//for (int idx = tid; idx < BM * BK; idx += nthreads * 4) {
+		//	auto r = idx / BK + blockIdx.y * BM;
+		//	auto c = idx % BK + BK * tk;
+		//	if (c + 4 < K && c + 4 < BK * (tk + 1)) {
+		//		float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
+		//		reinterpret_cast<float4*>(blocka + idx)[0] = val;
+		//	}
+		//	else {
+		//		for (int i = 0; i < 4; i++) {
+		//			blocka[idx] = (r < M && c + i < K) ? ga[r * K + c + i] : 0.0f;
+		//		}
+		//	}
+		//}
+		// 这样做对吗，对于约束1，违反的话我们要补充0，对于约束2，应该算一下“还需要填多少”，而不是无脑填4个
+		//for (int i = tid; i < BM * BK; i += nthreads) {
+		//	int idx = i * 4;
+		//	auto r = idx / BK + blockIdx.y * BM;
+		//	auto c = idx % BK + BK * tk;
+		//	if (c + 3 < K && c + 3 < BK * (tk + 1)) {
+		//		float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
+		//		reinterpret_cast<float4*>(blocka + idx)[0] = val;
+		//	}
+		//	else {
+		//		auto end_num = BK * (tk + 1) - c;
+		//		for (int j = 0; j < end_num; j++) {
+		//			blocka[idx + j] = (r < M && c + j < K) ? ga[r * K + c + j] : 0.0f;
+		//		}
+		//	}
+		//}
+		// 刚才修复了一些错误，现在考虑下边界，如果下边界越界了直接就填0，也许应该这样写
+		//float4 val = { 0, 0, 0, 0 };
+		//for (int i = 0; i < BM * BK; i += nthreads) {
+		//	int idx = i * 4;
+		//	auto r = idx / BK + blockIdx.y * BM;
+		//	auto c = idx % BK + BK * tk;
+		//	if (r < M) {
+		//		if (c + 3 < K && c + 3 < BK * (tk + 1)) {
+		//			val = reinterpret_cast<float4*>(ga + r * K + c)[0];
+		//			reinterpret_cast<float4*>(blocka + idx)[0] = val;
+		//		}
+		//		else {
+		//			auto end_num = BK * (tk + 1) - c;
+		//			for (int j = 0; j < end_num; j++) {
+		//				blocka[idx + j] = (r < M && c + j < K) ? ga[r * K + c + j] : 0.0f;
+		//			}
+		//		}
+		//	}
+		//	else {
+		//		if (c + 3 < K && c + 3 < BK * (tk + 1)) {
+		//			reinterpret_cast<float4*>(blocka + idx)[0] = val;
+		//		}
+		//		else {
+		//			auto end_num = BK * (tk + 1) - c;
+		//			for (int j = 0; j < end_num; j++) {
+		//				blocka[idx + j] = 0.0f;
+		//			}
+		//		}
+		//	}
+		//} // 但是可能还不如直接在上一个版本的if里添加r<M的需求，因为分支多可能串行
+		//for (int i = tid; i < BM * BK / 4; i += nthreads) {
+		//	int idx = i * 4;
+		//	auto r = idx / BK + blockIdx.y * BM;
+		//	auto c = idx % BK + BK * tk;
+		//	if (r < M && c + 3 < K && c + 3 < BK * (tk + 1)) {
+		//		float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
+		//		reinterpret_cast<float4*>(blocka + idx)[0] = val;
+		//	}
+		//	else {
+		//		auto end_num = BK * (tk + 1) - c;
+		//		for (int j = 0; j < end_num; j++) {
+		//			blocka[idx + j] = (r < M && c + j < K) ? ga[r * K + c + j] : 0.0f;
+		//		}
+		//	}
+		//}// 要求BK mod 4 == 0
 		for (int idx = tid; idx < BK * BN; idx += nthreads) {
 			auto r = idx / BN + BK * tk;
-			auto c = idx % BN + tj * BN;
+			auto c = idx % BN + blockIdx.x * BN;
 			blockb[idx] = (r < K && c < N) ? gb[r * N + c] : 0.0f;
 		}
 		__syncthreads();
-		// 接着是计算
-		//for (int k = 0; k < BK; k++) {
-		//	value += blocka[ty * BK + k] * blockb[k * BN + tx];
-		//}
-		// 算更多值有助于减少从共享内存搬运，也可以理解成复用加载
-		// 考虑这样一个例子，共享内存里有两个4*4的矩阵
-		// 假如我一个线程只算一个数据，那么每次要从共享内存搬运4+4=8个数据，有16个输出，那么就要搬运16*8=128次
-		// 那么我计划在blocka搬运两行，然后在blockb搬运一列，而且blocka的两行在共享内存是连续的，编译器有可能优化成
-		// 类似同时加载的指令，这样稍微快一点。两个输出也是竖着的一组。搬运了12个数据，却有2个输出，一共12*8=96次
-		// 发现搬运减少。
-		//float regA[8], regB[4], ret[2];
-		//for (int ri = 0; ri < 8; ri++)
-		//	regA[ri] = blocka[ri];
-		//for (int rj = 0; rj < 4; rj++)
-		//	regB[rj] = blockb[rj * BN];
-		//for (int rt = 0; rt < 2; rt++) {
-		//	ret[rt] = 0;
-		//}
-		//for (int ci = 0; ci < 2; ci++) {
-		//	for (int k = 0; k < 4; k++) {
-		//		ret[ci] += regA[ci * 4 + k] * regB[k];
-		//	}
-		//}
-		// 其实不用太苛刻的要求连续加载，从共享内存加载已经足够快。更关键的是有多少寄存器可以用，这里没有试验过
-		// 无论怎样，稍微增大都是合理的，让我增大到4*4，也就是搬运4行A，4列B，输出16个值
-		// 深度思考中...(还是非常有喜感的)
-		// 已思考（耗时60分钟）
 		auto RK = (BK + reg_K - 1) / reg_K;
 #pragma unroll
 		for (int rk = 0; rk < RK; rk++) {
@@ -271,15 +252,14 @@ __global__ void matmulNNKernel(float* __restrict__ ga, float* __restrict__ gb, f
 				}
 			}
 		}
-
 		__syncthreads();
 	}
 #pragma unroll
 	for (int ci = 0; ci < reg_row; ci++)
 #pragma unroll
 		for (int cj = 0; cj < reg_col; cj++) {
-			int row = ti * BM + threadIdx.y * reg_row + ci;
-			int col = tj * BN + threadIdx.x * reg_col + cj;
+			int row = blockIdx.y * BM + threadIdx.y * reg_row + ci;
+			int col = blockIdx.x * BN + threadIdx.x * reg_col + cj;
 			if (row < M && col < N)
 				gc[row * N + col] = ret[ci * reg_col + cj];
 		}
@@ -582,7 +562,7 @@ __global__ void reLUForwardKernel(float* __restrict__ x, float* __restrict__ out
 	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
 	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
 	if (i >= N || j >= D) return;
-	out[i * D + j] = fmax(0.0f, x[i * D + j]);
+	out[i * D + j] = fmaxf(0.0f, x[i * D + j]);
 }
 
 extern "C" void launchReLUForward(float* x, float* out, size_t N, size_t D) {

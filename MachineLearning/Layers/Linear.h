@@ -5,35 +5,25 @@
 class Linear : public Layer
 {
 public:
-	Linear(size_t input_dim, size_t output_dim);
-
-	virtual Matrix forward(const Matrix& x) override;
-	virtual Matrix backward(const Matrix& grad) override;
-	//virtual void update(double learning_rate) override;
-	virtual std::vector<ParamPtr> getParams() {
-		return std::vector<ParamPtr>{ { &W, &dw, &mW, &vW }, { &b, &db, &mb, &vb } };
+	Linear(size_t input_dim, size_t output_dim) : op(LinearOp::LinearConfitData{ input_dim, output_dim })
+	{
+		W = Matrix::randnMatrix(output_dim, input_dim, std::sqrt(2.0 / input_dim));
+		b = Matrix::zeroMatrix(1, output_dim);
 	}
-private:
-	void launchForward(const Matrix& x);
-	void launchBackward(const Matrix& grad);
-	void reshape(size_t N);
+
+	virtual Matrix forward(const Matrix& x) override {
+		return op.forward(x, W, b);
+	}
+	virtual Matrix backward(const Matrix& grad) override {
+		return op.backward(grad, W);
+	}
+	virtual std::vector<ParamPtr> getParams() {
+		return op.getParams();
+	}
 
 private:
 	Matrix W;
 	Matrix b;
-	Matrix cache;				// x
-	Matrix forwardCache;		// forward 
-	Matrix backwardRetCache;    // backward 
-
-	Matrix dw;
-	Matrix db;
-
-	Matrix mW;
-	Matrix mb;
-	Matrix vW;
-	Matrix vb;
-
-	//Matrix gard_T_cache;
-	size_t I, O;
+	LinearOp op;
 };
 

@@ -3,13 +3,9 @@
 #include "TypeDefine.h"
 #include <vector>
 #include "cuda_bridge.h"
+#include "Operator.h"
 
-struct ParamPtr {
-	Matrix* w;
-	Matrix* g;
-	Matrix* m;
-	Matrix* v;
-};
+
 
 class Layer
 {
@@ -18,5 +14,7 @@ public:
 	virtual Matrix backward(const Matrix& grad) = 0;
 	//virtual void update(double learning_rate) = 0;
 	virtual std::vector<ParamPtr> getParams() = 0;
+
+	virtual ~Layer() = default;
 };
 
