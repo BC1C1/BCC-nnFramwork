@@ -862,7 +862,7 @@ extern "C" bool* launchOneHotAndCompare(float* result, float* real, size_t M, si
 	unsigned int blocks = (threads + M - 1) / threads;
 	bool* gret;
 	cudaMallocAsync_throw(&gret, sizeof(bool) * M);
-	oneHotAndCompareKernel<<<blocks, threads>>>(result, real, M, N, gret);
+	oneHotAndCompareKernel<<<blocks, threads, 0, getStream()>>>(result, real, M, N, gret);
 	bool* retVector = new bool[M];
 	cudaMemcpy(retVector, gret, sizeof(bool) * M, cudaMemcpyDeviceToHost);
 	cudaFreeAsync_throw(gret);

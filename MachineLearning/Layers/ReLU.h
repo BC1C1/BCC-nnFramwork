@@ -5,14 +5,14 @@
 class ReLU : public Layer
 {
 public:
-	virtual Matrix forward(const Matrix& x) override {
-		return op.forward(x);
+	virtual GPointer forward(GPointer x) override {
+		auto op = makeShared<ReluOperatorNode>();
+		auto out = makeShared<VariableNode>();
+		x->addNext(op);
+		op->addInputs(x);
+		op->addNext(out);
+		out->addInputs(op);
+		return out;
 	}
-	virtual Matrix backward(const Matrix& grad) override {
-		return op.backward(grad);
-	}
-	virtual std::vector<ParamPtr> getParams() { return {}; }
-private:
-	ReLUOp op;
 };
 

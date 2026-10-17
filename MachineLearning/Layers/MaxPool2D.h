@@ -5,23 +5,20 @@
 class MaxPool2D : public Layer
 {
 public:
-    MaxPool2D(size_t H, size_t W, size_t channel, size_t ksize, size_t stride) : 
-        op(MaxPool2DOp::MaxPoolConfigData{ H, W, 
-            (H - ksize) / stride + 1, 
-            (W - ksize) / stride + 1, 
-            channel, ksize, stride })
+    MaxPool2D(size_t H, size_t W, size_t channel, size_t ksize, size_t stride) :
+        H(H), W(W), C(channel), K(ksize), stride(stride), padding(0)
     {
     }
-
-    virtual Matrix forward(const Matrix& x) override {
-        return op.forward(x);
+    virtual GPointer forward(GPointer x) override {
+        auto op = makeShared<MaxPool2DOperatorNode>(H, W, C, K, stride, padding);
+        auto out = makeShared<VariableNode>();
+        x->addNext(op);
+        op->addInputs(x);
+        op->addNext(out);
+        out->addInputs(op);
+        return out;
     }
 
-    virtual Matrix backward(const Matrix& grad) override {
-        return op.backward(grad);
-    }
-
-    virtual std::vector<ParamPtr> getParams() { return {}; }
 private:
-    MaxPool2DOp op;
+    size_t H, W, C, K, stride, padding;
 };

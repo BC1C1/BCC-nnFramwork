@@ -5,6 +5,10 @@
 class Operator
 {
 public:
+	Operator() = default;
+	Operator(const Operator&) = delete;
+	Operator& operator=(const Operator&) = delete;
+public:
 	virtual Matrix forward(const Matrix** matrixes, size_t n) = 0;
 	virtual Matrix backward(const Matrix** matrixes, size_t n) = 0;
 
@@ -22,7 +26,7 @@ public:
 private:
 	virtual Matrix forward(const Matrix** matrixes, size_t n) override {
 		// 解包
-		assert(n == 2); // 否则错误，这是上面那个函数的甚至是内存上的错误，如果是后者说明出现了很严重的问题，实际上不需要校验
+		assert(n == 2);
 		const Matrix& A = *matrixes[0], &B = *matrixes[1];
 		size_t M = A.isTransposed() ? A.cols() : A.rows();
 		size_t N = B.isTransposed() ? B.rows() : B.cols();
@@ -62,12 +66,12 @@ private:
 class Conv2DOp : public Operator 
 {
 public:
-	struct conv2dOpData {
+	struct Conv2DConfigData {
 		size_t H, W, OH, OW, I, O, K, stride, padding;
 	};
 public:
 	Conv2DOp() {}
-	Conv2DOp(const conv2dOpData& data) : data(data) {
+	Conv2DOp(const Conv2DConfigData& data) : data(data) {
 		W = Matrix::randnMatrix(data.O, data.I * data.K * data.K,
 			std::sqrt(2.0 / (data.I * data.K * data.K)));
 		b = Matrix::zeroMatrix(1, data.O);
@@ -97,12 +101,12 @@ private:
 		// out is (N, (O OH OW)) （kernel内部完成重整）
 		assert(n == 3);
 		const Matrix& x = *matrixes[0], & kernel = *matrixes[1], & bias = *matrixes[2];
-		W = kernel; b = bias;
 		size_t N = x.rows();
 		size_t O = kernel.rows();
 		bool is_right = x.cols() == data.I * data.H * data.W;
 		bool is_valid = is_right && data.I * data.K * data.K == kernel.cols() && O == bias.cols();
 		if (!is_valid) throw std::runtime_error("Dimension mismatch");
+		W = kernel; b = bias;
 		A = Matrix(N * data.OH * data.OW, data.I * data.K * data.K);
 		launchIm2col(x.data_gpu(), A.data_gpu(),
 			N, data.I, data.H, data.W, data.OH, data.OW, data.K, data.stride, data.padding);
@@ -131,7 +135,7 @@ private:
 		return ret;
 	}
 private:
-	conv2dOpData data;
+	Conv2DConfigData data;
 	Matrix A;
 	Matrix dP, dA;
 	Matrix dW, db, mW, mb, vW, vb;
