@@ -1,6 +1,14 @@
 find_package(Qt5 REQUIRED COMPONENTS Core)
 
 add_executable(MachineLearning
+VM/AstNode.h
+VM/Parser.h
+VM/Parser.cpp
+VM/AstNode.h
+VM/Compiler.h
+VM/Compiler.cpp
+VM/MObject.h
+VM/MObject.cpp
 Graph/GNode.h
 Graph/GNode.cpp
 Operators/Operator.h
@@ -48,6 +56,7 @@ target_include_directories(MachineLearning PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/utils
     ${CMAKE_CURRENT_SOURCE_DIR}/Operators
     ${CMAKE_CURRENT_SOURCE_DIR}/Graph
+    ${CMAKE_CURRENT_SOURCE_DIR}/VM
 )
 
 target_link_libraries(MachineLearning PRIVATE Matrix)

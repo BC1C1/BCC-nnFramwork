@@ -1,8 +1,9 @@
 #pragma once
 
-#include "GNode.h"
+#include "qsharedpointer.h"
+#include "qsharedpointer_impl.h"
 
 template <typename T, typename... Args>
-GPointer makeShared(Args&&... args) {
+QSharedPointer<T> makeShared(Args&&... args) {
     return QSharedPointer<T>::create(std::forward<Args>(args)...);
 }

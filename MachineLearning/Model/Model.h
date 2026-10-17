@@ -35,18 +35,15 @@ public:
 	void setLearningRate(double newLearningRate) { op->setLearningRate(newLearningRate); }
 	double getLearningRate() const { return op->getLR(); }
 
-	Matrix forward(const Matrix& input);
-	void backward(const Matrix& gard);
-	Matrix predict(const Matrix& input);
-
-	double train_step(const Matrix& input, const Matrix& real);
-
-	// for test
-	Matrix net_forward(const Matrix& input);
-	double loss_forward(const Matrix& net_out, const Matrix& real);
-	Matrix loss_backward();
-	void net_backward(const Matrix& gard);
 	void opt_step();
+
+    virtual void forward() = 0;
+    void predict() {
+        forward();
+    }
+    void train() {
+        forward();
+    }
 
 public:
 	static std::shared_ptr<Model> loadFromJson(QJsonObject obj) {

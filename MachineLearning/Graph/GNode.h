@@ -5,6 +5,7 @@
 #include <qvector.h>
 #include <qshareddata.h>
 #include <QEnableSharedFromThis>
+#include <qset.h>
 
 enum class GNodeType {
 	Variable, 
@@ -25,6 +26,8 @@ public:
 	void addInputs(GPointer input) {
 		inputs.push_back(input.get());
 	}
+	QVector<GNode*>& getInputs() { return inputs; }
+	QVector<GPointer>& getNexts() { return nexts; }
 private:
 	GNodeType type;
 	QVector<GPointer> nexts;
@@ -40,7 +43,7 @@ public:
 		name = QString("name_%1").arg(nameCnt);
 		nameCnt++;
 	}
-
+	QString getName() const { return name; }
 private:
 	QString name;
 	static int nameCnt;
@@ -62,7 +65,6 @@ public:
 		OH((H + 2 * padding - K) / stride + 1),
 		OW((W + 2 * padding - K) / stride + 1), K(K), stride(stride), padding(padding) 
 	{}
-private:
 	size_t H, W, I, O, OH, OW, K, stride, padding;
 };
 
@@ -80,6 +82,11 @@ public:
 		OH((H + 2 * padding - K) / stride + 1),
 		OW((W + 2 * padding - K) / stride + 1), K(K), stride(stride), padding(padding)
 	{}
-private:
 	size_t H, W, C, OH, OW, K, stride, padding;
+};
+
+struct Graph
+{
+	QSet<GPointer> inputs;
+	QSet<GPointer> outputs;
 };
