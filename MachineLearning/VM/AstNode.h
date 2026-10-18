@@ -7,7 +7,7 @@
 using StringIntHash = QHash<QString, int>;
 Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
-	Block, Assignment, Variable, Operator, List
+	Block, Assignment, Variable, OperatorCall, List, OperatorDefine
 };
 
 class ANode {
@@ -45,18 +45,26 @@ public:
 	QString name;
 };
 
-class OperatorANode : public ANode
+class OperatorCallANode : public ANode
 {
 public:
-	OperatorANode(const QString& name, APointer list)
-		: ANode(ANodeType::Operator), name(name), list(list)
+	OperatorCallANode(const QString& name, APointer list)
+		: ANode(ANodeType::OperatorCall), name(name), list(list)
 	{
-	}
-	void setConfigData(StringIntHash&& data) {
-		this->configData = data;
 	}
 	QString name;
 	APointer list;
+};
+
+class OperatorDefineANode : public ANode
+{
+public:
+	OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData = StringIntHash())
+		: ANode(ANodeType::OperatorDefine), opName(opName), userName(userName), configData(configData) 
+	{
+	}
+	QString opName;
+	QString userName;
 	StringIntHash configData;
 };
 

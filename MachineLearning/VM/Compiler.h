@@ -3,13 +3,14 @@
 #include "AstNode.h"
 
 enum class Code {
-	LOAD_INT,
-	LOAD_STRING,
-	LOAD_LIST,
-	LOAD_NAME,
-	STORE_VAR,
-	CREATE_OP,
-	FORWARD
+	LOAD_INT,		// [] -> [intObject]
+	LOAD_STRING,	// [] -> [stringObject]
+	LOAD_LIST,		// [obj1, obj2, obj3, 3] -> [listObject]
+	LOAD_NAME,		// [] -> [object from environment]
+	STORE_VAR,		// [obj] -> []
+	CREATE_OP,		// [stringObject] -> [operatorObject]
+	FORWARD,		// [listObject, operatorObject] -> [listObject]
+	HALT
 };
 
 struct Instruction {
@@ -26,7 +27,9 @@ public:
 	QVector<Instruction> compileAST(bool isforward = true) 
 	{
 		this->isForward = isforward;
+		compileFunction(ast);
 		compileBlock(ast);
+		cache.push_back({ Code::HALT });
 		return cache;
 	}
 private:
@@ -35,6 +38,16 @@ private:
 		auto obj = (BlockANode*)(block.get());
 		for (const auto& stmt : obj->statements) {
 			compileStatement(stmt);
+		}
+	}
+	void compileFunction(APointer block) {
+		auto b = (BlockANode*)(block.get());
+		for (const auto& s : b->statements) {
+			if (s->type != ANodeType::OperatorDefine) continue;
+			auto opDefine = (OperatorDefineANode*)(s.get());
+			cache.push_back({ Code::LOAD_STRING, opDefine->opName });
+			cache.push_back({ Code::CREATE_OP, QVariant::fromValue(opDefine->configData) });
+			cache.push_back({ Code::STORE_VAR, opDefine->userName });
 		}
 	}
 	void compileStatement(APointer statement) {
@@ -63,11 +76,10 @@ private:
 			cache.push_back({ Code::LOAD_NAME, name });
 			break;
 		}
-		case ANodeType::Operator: {
-			auto obj = (OperatorANode*)(expr.get());
+		case ANodeType::OperatorCall: {
+			auto obj = (OperatorCallANode*)(expr.get());
 			compileExpression(obj->list);
-			cache.push_back({ Code::LOAD_STRING, obj->name });
-			cache.push_back({ Code::CREATE_OP, QVariant::fromValue(obj->configData) });
+			cache.push_back({ Code::LOAD_NAME, obj->name });
 			if (isForward)
 				cache.push_back({ Code::FORWARD });
 			break;
@@ -79,6 +91,9 @@ private:
 			}
 			cache.push_back({ Code::LOAD_INT, obj->elements.size() });
 			cache.push_back({ Code::LOAD_LIST });
+			break;
+		}
+		case ANodeType::OperatorDefine: {
 			break;
 		}
 		default: {

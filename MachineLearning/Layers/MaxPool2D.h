@@ -13,9 +13,9 @@ public:
         auto op = makeShared<MaxPool2DOperatorNode>(H, W, C, K, stride, padding);
         auto out = makeShared<VariableNode>();
         x->addNext(op);
-        op->addInputs(x);
+        op->addInput(x);
         op->addNext(out);
-        out->addInputs(op);
+        out->addInput(op);
         return out;
     }
 

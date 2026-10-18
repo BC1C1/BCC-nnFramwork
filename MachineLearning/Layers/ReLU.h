@@ -9,9 +9,9 @@ public:
 		auto op = makeShared<ReluOperatorNode>();
 		auto out = makeShared<VariableNode>();
 		x->addNext(op);
-		op->addInputs(x);
+		op->addInput(x);
 		op->addNext(out);
-		out->addInputs(op);
+		out->addInput(op);
 		return out;
 	}
 };

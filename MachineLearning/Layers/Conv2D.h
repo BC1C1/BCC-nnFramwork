@@ -15,9 +15,9 @@ public:
 		auto op = makeShared<Conv2DOperatorNode>(H, W, I, O, K, stride, padding);
 		auto out = makeShared<VariableNode>();
 		x->addNext(op);
-		op->addInputs(x);
+		op->addInput(x);
 		op->addNext(out);
-		out->addInputs(op);
+		out->addInput(op);
 		return out;
 	}
 private:
