@@ -1,9 +1,11 @@
 #pragma once
-#include <qsharedpointer>
+#include <QSharedPointer>
 #include "GNode.h"
 #include "Utils.h"
 #include "qvariant.h"
 #include "qhash.h"
+#include "qjsonobject.h"
+#include "qjsonarray.h"
 using StringIntHash = QHash<QString, int>;
 Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
@@ -12,25 +14,25 @@ enum class ANodeType {
 
 class ANode {
 public:
-	ANode(ANodeType type) : type(type) {}
-
+	using APointer = QSharedPointer<ANode>;
+	ANode(ANodeType type);
+	virtual ~ANode() = default;
+	virtual QJsonObject toJson() const = 0;
 	ANodeType type;
 };
-using APointer = QSharedPointer<ANode>;
 
 class BlockANode : public ANode {
 public:
-	BlockANode(const QVector<APointer>&& statements) : ANode(ANodeType::Block), statements(statements) {}
+	BlockANode(QVector<APointer>&& statements);
+	virtual QJsonObject toJson() const override;
 public:
 	QVector<APointer> statements;
 };
 
 class AssignmentANode : public ANode {
 public:
-	AssignmentANode(APointer left, APointer right)
-		: ANode(ANodeType::Assignment), left(left), right(right)
-	{
-	}
+	AssignmentANode(APointer left, APointer right);
+	virtual QJsonObject toJson() const override;
 	APointer right;
 	APointer left;
 };
@@ -38,20 +40,16 @@ public:
 class VariableANode : public ANode
 {
 public:
-	VariableANode(const QString& name)
-		: ANode(ANodeType::Variable), name(name)
-	{
-	}
+	VariableANode(const QString& name);
+	virtual QJsonObject toJson() const override;
 	QString name;
 };
 
 class OperatorCallANode : public ANode
 {
 public:
-	OperatorCallANode(const QString& name, APointer list)
-		: ANode(ANodeType::OperatorCall), name(name), list(list)
-	{
-	}
+	OperatorCallANode(const QString& name, APointer list);
+	virtual QJsonObject toJson() const override;
 	QString name;
 	APointer list;
 };
@@ -59,10 +57,8 @@ public:
 class OperatorDefineANode : public ANode
 {
 public:
-	OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData = StringIntHash())
-		: ANode(ANodeType::OperatorDefine), opName(opName), userName(userName), configData(configData) 
-	{
-	}
+	OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData = StringIntHash());
+	virtual QJsonObject toJson() const override;
 	QString opName;
 	QString userName;
 	StringIntHash configData;
@@ -70,9 +66,7 @@ public:
 
 class ListANode : public ANode {
 public:
-	ListANode(QVector<APointer>&& elements)
-		: ANode(ANodeType::List), elements(elements)
-	{
-	}
+	virtual QJsonObject toJson() const override;
+	ListANode(QVector<APointer>&& elements);
 	QVector<APointer> elements;
 };

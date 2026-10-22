@@ -21,7 +21,7 @@ class MatmulOp : public Operator
 {
 public:
 	QVector<Matrix> forward(const Matrix& A, const Matrix& B) {
-		return forward({ &A, &B });
+		return forward(QVector<Matrix*>{ const_cast<Matrix*>(&A), const_cast<Matrix*>(&B) });
 	}
 	
 private:
@@ -140,7 +140,7 @@ public:
 public:
 	LinearOp() {}
 	LinearOp(const LinearConfitData& data) : data(data) {
-		W = Matrix::zeroMatrix(data.O, data.I);
+		W = Matrix::randnMatrix(data.O, data.I, 1.0f / sqrt(data.I * data.O));
 		b = Matrix::zeroMatrix(1, data.O);
 		dW = Matrix::zeroMatrix(data.O, data.I);
 		db = Matrix::zeroMatrix(1, data.O);
@@ -150,25 +150,26 @@ public:
 		vb = Matrix::zeroMatrix(1, data.O);
 	}
 public:
-	QVector<QVector<Matrix*>> getParams() {
+	QVector<QVector<Matrix*>> getParams() override {
 		return QVector<QVector<Matrix*>>{ { &W, &dW, &mW, &vW }, { &b, &db, &mb, &vb } };
 	}
 
 private:
 	virtual QVector<Matrix> forward(const QVector<Matrix*>& matrixes) override {
-		assert(matrixes.size() == 3);
+		assert(matrixes.size() == 1);
 		const Matrix& x = *matrixes[0];
 		bool is_valid = (x.cols() == data.I) && 
 						(W.rows() == data.O) && 
 						(W.cols() == data.I) && 
 						(b.cols() == data.O);
 		if (!is_valid) throw std::runtime_error("Dimension mismatch");
+		this->x = x;
 		Matrix ret(x.rows(), data.O);
 		launchLinearForward(x.data_gpu(), W.data_gpu(), b.data_gpu(), ret.data_gpu(), data.I, data.O, x.rows());
 		return { ret };
 	}
 	virtual QVector<Matrix> backward(const QVector<Matrix*>& matrixes) override {
-		assert(matrixes.size() == 2);
+		assert(matrixes.size() == 1);
 		const Matrix& grad = *matrixes[0];
 		MatmulOp op;
 		auto ret = op.forward(grad, W);

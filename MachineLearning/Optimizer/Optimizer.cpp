@@ -9,10 +9,10 @@ void Optimizer::step()
 		auto params = l->getParams();
 		// 通用
 		for (const auto& ps : params) {
-			auto& w = *ps.w;
-			auto& g = *ps.g;
-			auto& m = *ps.m;
-			auto& v = *ps.v;
+			auto& w = *ps[0];
+			auto& g = *ps[1];
+			auto& m = *ps[2];
+			auto& v = *ps[3];
 			assert(w.rows() == g.rows());
 			assert(w.rows() == m.rows());
 			assert(w.rows() == v.rows());
@@ -25,7 +25,7 @@ void Optimizer::step()
 	}
 }
 
-void Optimizer::addLayer(std::shared_ptr<Layer> layer)
+void Optimizer::addLayer(QSharedPointer<Operator> layer)
 {
 	layers.push_back(layer);
 }

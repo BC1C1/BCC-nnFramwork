@@ -5,6 +5,7 @@ VM/AstNode.h
 VM/Parser.h
 VM/Parser.cpp
 VM/AstNode.h
+VM/AstNode.cpp
 VM/Compiler.h
 VM/Compiler.cpp
 VM/MObject.h

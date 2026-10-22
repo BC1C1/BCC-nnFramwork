@@ -6,7 +6,7 @@
 #include "Operator.h"
 
 enum class MType {
-	Matrix, List, Int, String, Operator
+	Matrix, List, Int, String, Operator, Environment
 };
 
 class MObject
@@ -67,29 +67,24 @@ private:
 class OperatorObject : public MObject
 {
 public:
-	OperatorObject(const QString& opName, StringIntHash&& configData) : MObject(MType::Operator) 
-	{
-		
-	}
-	pointer getParams() {
-		
-	}
-	pointer forward(pointer list) {
-		assert(list->getType() == MType::List);
-		auto l = (ListObject*)(list.get());
-		auto& data = l->getData();
-		QVector<Matrix*> d;
-		for (auto& p : l->getData()) {
-			assert(p->getType() == MType::Matrix);
-			d.append(((MatrixObject*)(p.get()))->matrix_ptr());
-		}
-		auto ret = op->forward(d);
-		QVector<pointer> rlist;
-		for (auto& r : ret)
-			rlist.append(makeShared<MatrixObject>(r));
-		return makeShared<ListObject>(std::move(rlist));
-	}
+	OperatorObject(const QString& opName, StringIntHash&& configData);
+	pointer getParams();
+	pointer forward(pointer list);
 	// backward类似
 private:
 	QSharedPointer<Operator> op;
+};
+
+
+class Environment : public MObject
+{
+public:
+	Environment() : MObject(MType::Environment), parentEnvironment(nullptr) {}
+	void setParentEnvir(pointer parent);
+	pointer getObject(const QString& name);
+	void assignHere(const QString& name, pointer object);
+	;
+private:
+	QHash<QString, pointer> vars;
+	pointer parentEnvironment;
 };

@@ -1,12 +1,12 @@
 #pragma once
 
-#include <vector>
-#include <memory>
+#include <qvector.h>
+#include <qsharedpointer.h>
 
 #include "SuperParam.h"
 
 #include "SGD.h"
-#include "Layer.h"
+#include "Operator.h"
 
 class Optimizer : public SGD
 {
@@ -15,7 +15,7 @@ public:
 
 	virtual void step() override;
 
-	virtual void addLayer(std::shared_ptr<Layer> layer) override;
+	virtual void addLayer(QSharedPointer<Operator> layer) override;
 
 	virtual void setLearningRate(float newLearningRate) override { learning_rate = newLearningRate; }
 
@@ -24,6 +24,6 @@ private:
 	double learning_rate;
 	float b1, b2, epsilon;
 	int t;
-	std::vector<std::shared_ptr<Layer>> layers;
+	QVector<QSharedPointer<Operator>> layers;
 };
 

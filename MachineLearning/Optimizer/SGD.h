@@ -1,11 +1,12 @@
 #pragma once
 #include <memory>
-#include "Layer.h"
+#include <qsharedpointer.h>
+#include "Operator.h"
 class SGD
 {
 public:
  	virtual void step() = 0;
-    virtual void addLayer(std::shared_ptr<Layer> layer) = 0;
+    virtual void addLayer(QSharedPointer<Operator> layer) = 0;
     virtual void setLearningRate(float learningrate) = 0;
     virtual float getLR() const = 0;
 

@@ -22,6 +22,8 @@ struct Instruction {
 class Compiler
 {
 public:
+	using APointer = ANode::APointer;
+public:
 	Compiler() {}
 	void setAST(APointer ast) { this->ast = ast; }
 	QVector<Instruction> compileAST(bool isforward = true) 

@@ -10,17 +10,13 @@
 #include <qhash.h>
 #include <qpair.h>
 
-#include "Layer.h"
-#include "Linear.h"
-#include "Conv2D.h"
-#include "MaxPool2D.h"
-#include "ReLU.h"
 #include "LossFunction.h"
 #include "MSELoss.h"
 #include "CrossEntropyLoss.h"
 #include "SGD.h"
 #include "Optimizer.h"
 #include "SuperParam.h"
+#include "GNode.h"
 
 class Model
 {

@@ -3,6 +3,8 @@
 #include "LossFunction.h"
 #include "Utils.h"
 #include "vector"
+#include "cmath"
+#include "TypeDefine.h"
 
 // with softmax
 class CrossEntropyLoss : public LossFunction

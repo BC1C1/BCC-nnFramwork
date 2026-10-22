@@ -1,7 +1,7 @@
 #pragma once
 
 #include "qsharedpointer.h"
-#include "qsharedpointer_impl.h"
+#include<utility>
 
 template <typename T, typename... Args>
 QSharedPointer<T> makeShared(Args&&... args) {
