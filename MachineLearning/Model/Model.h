@@ -23,7 +23,6 @@ class Model
 public:
 	Model() : batchsize(16) {}
 	void setOptimizer(const QString& OptimizerName) { this->OptimizerName = OptimizerName; }
-	void setLossFunction(const QString& lossFunctionName) { this->lossFunctionName = lossFunctionName; }
 	void setBatchsize(size_t newSize) { batchsize = newSize; }
 
 protected:
@@ -49,6 +48,12 @@ public:
 	}
 	void bindOutputTarget(const QString& outputName, const Matrix& outputData) {
 		DataSet[outputName] = outputData;
+	}
+	void bindOutputLoss(const QString& outputName, const QString& lossName) {
+		lossConfig[outputName] = lossName;
+	}
+	void setLossFunction(const QString& lossName) {
+		defaultLoss = lossName;
 	}
 	void addLinear(const QString& name, size_t I, size_t O) {
 		auto obj = makeShared<LinearOperatorNode>(I, O);
@@ -106,15 +111,16 @@ public:
 	}
 private:
 	void build() {
-		// 校验(数据名称绑定)
+		// 校验(数据名称绑定, 损失函数绑定, 缺失的用defaultLoss补充, 没有默认值就报错)
 		// 初始化Core
 		// 编译
 	}
 private:
 	Graph graph;
 	QHash<QString, GPointer> layers;
+	QHash<QString, QString> lossConfig;
+	QString defaultLoss;
 	QString OptimizerName;
-	QString lossFunctionName;
 	QHash<QString, Matrix> DataSet;
 	size_t batchsize;
 };

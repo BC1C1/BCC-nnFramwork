@@ -92,8 +92,8 @@ ListANode::ListANode(QVector<APointer>&& elements)
 {
 }
 
-LossFuntionDefineANode::LossFuntionDefineANode(const QString& lossName)
-	: ANode(ANodeType::LossDefine), lossName(lossName)
+LossFuntionDefineANode::LossFuntionDefineANode(const QString& lossName, const QString& outputName)
+	: ANode(ANodeType::LossDefine), lossName(lossName), outputName(outputName)
 {
 }
 
@@ -102,6 +102,7 @@ QJsonObject LossFuntionDefineANode::toJson() const
 	QJsonObject ret;
 	ret["type"] = "LossDefine";
 	ret["lossName"] = lossName;
+	ret["outputName"] = outputName;
 	return ret;
 }
 

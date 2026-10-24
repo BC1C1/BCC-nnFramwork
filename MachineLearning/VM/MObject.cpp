@@ -1,7 +1,7 @@
 #include "MObject.h"
 
 using pointer = MObject::pointer;
-inline OperatorObject::OperatorObject(const QString& opName, StringIntHash&& configData) : MObject(MType::Operator)
+OperatorObject::OperatorObject(const QString& opName, StringIntHash&& configData) : MObject(MType::Operator)
 {
 	if (opName == "LinearOperator") {
 		size_t I = configData["I"];
@@ -36,7 +36,7 @@ inline OperatorObject::OperatorObject(const QString& opName, StringIntHash&& con
 	}
 }
 
-inline pointer OperatorObject::getParams() {
+pointer OperatorObject::getParams() {
 	auto lists = op->getParams();
 	QVector<pointer> outerlist;
 	for (const auto& list : lists) {
@@ -51,7 +51,17 @@ inline pointer OperatorObject::getParams() {
 	return makeShared<ListObject>(std::move(outerlist));
 }
 
-inline pointer OperatorObject::forward(pointer list) {
+pointer OperatorObject::__forward__(pointer list)
+{
+	return forward(list);
+}
+
+pointer OperatorObject::__backward__(pointer list)
+{
+	return backward(list);
+}
+
+pointer OperatorObject::forward(pointer list) {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
 	QVector<Matrix*> d;
@@ -66,12 +76,28 @@ inline pointer OperatorObject::forward(pointer list) {
 	return makeShared<ListObject>(std::move(rlist));
 }
 
-inline void Environment::setParentEnvir(pointer parent) {
+pointer OperatorObject::backward(pointer list)
+{
+	assert(list->getType() == MType::List);
+	auto l = (ListObject*)(list.get());
+	QVector<Matrix*> d;
+	for (auto& p : l->getData()) {
+		assert(p->getType() == MType::Matrix);
+		d.append(((MatrixObject*)(p.get()))->matrix_ptr());
+	}
+	auto ret = op->backward(d);
+	QVector<pointer> rlist;
+	for (auto& r : ret)
+		rlist.append(makeShared<MatrixObject>(r));
+	return makeShared<ListObject>(std::move(rlist));
+}
+
+void Environment::setParentEnvir(pointer parent) {
 	assert(parent->getType() == MType::Environment);
 	this->parentEnvironment = parent;
 }
 
-inline pointer Environment::getObject(const QString& name) {
+pointer Environment::getObject(const QString& name) {
 	pointer ret = nullptr;
 	// 1.找自己
 	auto iter = vars.find(name);
@@ -93,7 +119,7 @@ inline pointer Environment::getObject(const QString& name) {
 	return ret;
 }
 
-inline void Environment::assignHere(const QString& name, pointer object) {
+void Environment::assignHere(const QString& name, pointer object) {
 	vars[name] = object;
 }
 
@@ -112,7 +138,7 @@ bool Environment::find(const QString& name)
 	return false;
 }
 
-inline pointer MatrixObject::__iadd__(pointer other) const {
+pointer MatrixObject::__iadd__(pointer other) const {
 	auto type = other->getType();
 	pointer result = nullptr;
 	switch (type)
@@ -149,3 +175,47 @@ inline pointer MatrixObject::__iadd__(pointer other) const {
 	if (!result) throw std::runtime_error("right obj is invalid when calling __iadd__");
 	return result;
 }
+
+LossFunctionObject::LossFunctionObject(const QString& lossName, const QString& outputName) 
+	: MObject(MType::LossFunction), outputName(outputName)
+{
+	if (lossName == "MSE") {
+		loss = makeShared<MSELoss>();
+	}
+	else if (lossName == "CrossEntropy") {
+		loss = makeShared<CrossEntropyLoss>();
+	}
+	else {
+		throw std::runtime_error("unknown lossfunction name");
+	}
+}
+
+pointer LossFunctionObject::__forward__(pointer list)
+{
+	assert(list->getType() == MType::List);
+	auto listobj = (ListObject*)(list.get());
+	assert(listobj->getData().size() == 2);
+	auto pred = listobj->getData()[0];
+	auto real = listobj->getData()[1];
+	assert(pred->getType() == MType::Matrix);
+	assert(real->getType() == MType::Matrix);
+	auto predMatrix = (MatrixObject*)(pred.get());
+	auto realMatrix = (MatrixObject*)(real.get());
+	double ret = loss->forward(*predMatrix->matrix_ptr(), *realMatrix->matrix_ptr());
+	auto floatObj = makeShared<FloatObject>(ret);
+	QVector<pointer> result;
+	result.append(floatObj);
+	return makeShared<ListObject>(std::move(result));
+}
+
+pointer LossFunctionObject::__backward__(pointer list)
+{
+	assert(list->getType() == MType::List);
+	auto listobj = (ListObject*)(list.get());
+	assert(listobj->getData().size() == 2);
+	auto result = loss->backward();
+	QVector<pointer> ret;
+	ret.append(makeShared<MatrixObject>(result));
+	return makeShared<ListObject>(std::move(ret));
+}
+

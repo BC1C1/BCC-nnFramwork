@@ -2,10 +2,10 @@
 
 using APointer = ANode::APointer;
 void Parser::setData(const QPair<Graph, QHash<QString, GPointer>>& data,
-	const QString& lossName, const QString& optName) {
+	const QString& optName, const QHash<QString, QString>& lossConfig) {
 	graph = data.first;
 	ops = data.second;
-	this->lossName = lossName;
+	this->lossConfig = lossConfig;
 	this->optimizerName = optName;
 }
 
@@ -84,27 +84,41 @@ QVector<GPointer> Parser::generateOpList()
 
 QVector<APointer> Parser::parseLoss(bool isForward)
 {
-	QVector<APointer> preds;
-	QVector<APointer> reals;
-	QVector<APointer> losses;
-	QVector<APointer> grads;
-	for (const auto& o : graph.outputs) {
-		assert(o->getType() == GNodeType::Variable);
-		preds.append(makeShared<VariableANode>(o->getName()));
-		reals.append(makeShared<VariableANode>(o->getName() + "_real"));
-		losses.append(makeShared<VariableANode>(o->getName() + "_loss"));
-		grads.append(makeShared<VariableANode>(o->getName() + "_grad"));
-	}
-	auto predlist = makeShared<ListANode>(std::move(preds));
-	auto reallist = makeShared<ListANode>(std::move(reals));
-	auto call = makeShared<LossFunctionCallANode>(lossName, predlist, reallist);
 	if (isForward) {
-		auto left = makeShared<ListANode>(std::move(losses));
-		return { makeShared<InitOrAccumulateANode>(left, call) };
+		QVector<APointer> forwardStatement;
+		for (const auto& o : graph.outputs) {
+			assert(o->getType() == GNodeType::Variable);
+			auto outputName = o->getName();
+			auto lossFunctionName = lossConfig[outputName];
+			auto realName = outputName + "_real";
+			auto lossName = outputName + "_loss";
+			auto predObj = makeShared<VariableANode>(outputName);
+			auto lossObj = makeShared<VariableANode>(lossName);
+			QVector<APointer> losslist{ lossObj };
+			auto left = makeShared<ListANode>(std::move(losslist));
+			auto realObj = makeShared<VariableANode>(realName);
+			auto call = makeShared<LossFunctionCallANode>(lossFunctionName, predObj, realObj);
+			forwardStatement.append(makeShared<InitOrAccumulateANode>(left, call));
+		}
+		return forwardStatement;
 	}
 	else {
-		auto left = makeShared<ListANode>(std::move(grads));
-		return { makeShared<InitOrAccumulateANode>(left, call) };
+		QVector<APointer> backwardStatement;
+		for (const auto& o : graph.outputs) {
+			assert(o->getType() == GNodeType::Variable);
+			auto outputName = o->getName();
+			auto lossName = lossConfig[outputName];
+			auto realName = outputName + "_real";
+			auto gradName = outputName + "_grad";
+			auto predObj = makeShared<VariableANode>(outputName);
+			auto gradObj = makeShared<VariableANode>(gradName);
+			QVector<APointer> gradlist{ gradObj };
+			auto left = makeShared<ListANode>(std::move(gradlist));
+			auto realObj = makeShared<VariableANode>(realName);
+			auto call = makeShared<LossFunctionCallANode>(lossName, predObj, realObj); 
+			backwardStatement.append(makeShared<InitOrAccumulateANode>(left, call));
+		}
+		return backwardStatement;
 	}
 }
 
@@ -174,7 +188,11 @@ APointer Parser::parseOperatorDefines() {
 	return makeShared<BlockANode>(std::move(statements));
 }
 
-APointer Parser::parseLossFuntionDefine()
+QVector<APointer> Parser::parseLossFuntionDefine()
 {
-	return makeShared<LossFuntionDefineANode>(lossName);
+	QVector<APointer> ret;
+	for (auto iter = lossConfig.begin(); iter != lossConfig.end(); ++iter) {
+		ret.append(makeShared<LossFuntionDefineANode>(iter.value(), iter.key()));
+	}
+	return ret;
 }

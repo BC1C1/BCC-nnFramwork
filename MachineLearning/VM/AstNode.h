@@ -75,9 +75,10 @@ public:
 class LossFuntionDefineANode : public ANode
 {
 public:
-	LossFuntionDefineANode(const QString& lossName);
+	LossFuntionDefineANode(const QString& lossName, const QString& outputName);
 	virtual QJsonObject toJson() const override;
 	QString lossName;
+	QString outputName;
 };
 
 class LossFunctionCallANode : public ANode
@@ -88,4 +89,14 @@ public:
 	QString lossName;
 	APointer pred;
 	APointer real;
+};
+
+struct AstList
+{
+	using APointer = ANode::APointer;
+	AstList() : define(nullptr), forward(nullptr), backward(nullptr), update(nullptr) {}
+	APointer define;	// operator define
+	APointer forward;	// forward + loss forward
+	APointer backward;	// loss backwad + backward
+	APointer update;
 };

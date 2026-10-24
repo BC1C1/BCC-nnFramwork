@@ -5,13 +5,17 @@
 #include "qstack.h"
 
 //enum class Code {
-//	LOAD_INT,		// [] -> [intObject]
-//	LOAD_STRING,	// [] -> [stringObject]
-//	LOAD_LIST,		// [obj1, obj2, obj3, 3] -> [listObject]
-//	LOAD_NAME,		// [] -> [object from environment]
-//	STORE_VAR,		// [obj] -> []
-//	CREATE_OP,		// [stringObject] -> [operatorObject]
-//	FORWARD,		// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
+//	LOAD_INT,			// [] -> [intObject]
+//	LOAD_STRING,		// [] -> [stringObject]
+//	LOAD_LIST,			// [obj1, obj2, obj3, 3] -> [listObject]
+//	LOAD_NAME,			// [] -> [object from environment]
+//	STORE_VAR,			// [obj] -> []
+//	CREATE_OP,			// [stringObject] -> [operatorObject]
+//	FORWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
+//	BACKWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
+//	ADD,				// [obj1, obj2] -> [obj_ret]
+//	INITORACCUMULATE,	// if operand is in environment, add in place, else assign. [obj] -> []
+//	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> []
 //	HALT
 //};
 
@@ -38,9 +42,11 @@ public:
 			case Code::LOAD_NAME:			execute_load_name(operand);				break;
 			case Code::STORE_VAR:			execute_store_var(operand);				break;
 			case Code::CREATE_OP:			execute_create_op(operand);				break;
+			case Code::CREATE_LOSS:			execute_create_loss();					break;
 			case Code::FORWARD:				execute_forward(operand);				break;
+			case Code::BACKWARD:			execute_backward(operand);				break;
 			case Code::INITORACCUMULATE:	execute_init_or_accumulate(operand);	break;
-			case Code::HALT:		return;
+			case Code::HALT:				execute_halt();							return;
 			default:
 				throw;
 			}
@@ -64,7 +70,7 @@ private:
 	void execute_load_list() {
 		auto intObj = valueStack.pop();
 		assert(intObj->getType() == MType::Int);
-		auto value = ((IntObject*)(intObj.get()))->getValue();
+		auto value = intObj->getValue().toInt();
 		QVector<pointer> listContainer(value);
 		for (int i = listContainer.size() - 1; i >= 0; i--) {
 			listContainer[i] = valueStack.pop();
@@ -93,24 +99,44 @@ private:
 			envir->assignHere(name, valueStack.pop());
 		}
 	}
+	void execute_create_loss() {
+		auto lossNameObj = valueStack.pop();
+		auto outputnameObj = valueStack.pop();
+		auto lname = lossNameObj->getValue().toString();
+		auto oname = outputnameObj->getValue().toString();
+		auto obj = makeShared<LossFunctionObject>(lname, oname);
+		valueStack.push(obj);
+	}
 	void execute_create_op(QVariant& operand) {
 		auto configData = operand.value<StringIntHash>();
 		auto stringObj = valueStack.pop();
 		assert(stringObj->getType() == MType::String);
-		QString operatorName = ((StringObject*)(stringObj.get()))->getValue();
+		auto operatorName = stringObj->getValue().toString();
 		auto obj = makeShared<OperatorObject>(operatorName, std::move(configData));
 		valueStack.push(obj);
 	}
 	void execute_forward(QVariant& operand) {
-		auto operatorObj = valueStack.pop();
+		auto opObj = valueStack.pop();
 		auto paramlist = valueStack.pop();
-		auto opObj = (OperatorObject*)(operatorObj.get());
-		auto result = opObj->forward(paramlist);
+		auto result = opObj->__forward__(paramlist);
 		assert(result->getType() == MType::List);
 		auto& elements = ((ListObject*)(result.get()))->getData();
 		for (auto ele : elements) {
 			valueStack.push(ele);
 		}
+	}
+	void execute_backward(QVariant& operand) {
+		auto opObj = valueStack.pop();
+		auto paramlist = valueStack.pop();
+		auto result = opObj->__backward__(paramlist);
+		assert(result->getType() == MType::List);
+		auto& elements = ((ListObject*)(result.get()))->getData();
+		for (auto ele : elements) {
+			valueStack.push(ele);
+		}
+	}
+	void execute_halt() {
+		PC = 0;
 	}
 private:
 	QVector<Instruction> codes;

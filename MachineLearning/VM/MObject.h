@@ -4,9 +4,12 @@
 #include "TypeDefine.h"
 #include "AstNode.h"
 #include "Operator.h"
+#include "LossFunction.h"
+#include "MSELoss.h"
+#include "CrossEntropyLoss.h"
 
 enum class MType {
-	Matrix, List, Int, String, Operator, Environment, None
+	Matrix, List, Int, String, Operator, Environment, None, LossFunction, Float
 };
 
 class MObject
@@ -18,8 +21,18 @@ public:
 	MType getType() { return type; }
 	virtual ~MObject() = default;
 public:
+	virtual QVariant getValue() {
+		throw std::runtime_error("the \"getValue\" hasn't been implemented");
+	}
+public:
 	virtual pointer __iadd__(pointer other) const {
 		throw std::runtime_error("the \"__iadd__\" hasn't been implemented");
+	}
+	virtual pointer __forward__(pointer list) {
+		throw std::runtime_error("the \"__forward__\" hasn't been implemented");
+	}
+	virtual pointer __backward__(pointer list) {
+		throw std::runtime_error("the \"__backward__\" hasn't been implemented");
 	}
 private:
 	MType type;
@@ -29,16 +42,25 @@ class IntObject : public MObject
 {
 public:
 	IntObject(int value) : MObject(MType::Int), value(value) {}
-	int getValue() const { return value; }
+	virtual QVariant getValue() override { return value; }
 private:
 	int value;
+};
+
+class FloatObject : public MObject
+{
+public:
+	FloatObject(double value) : MObject(MType::Float), value(value) {}
+	virtual QVariant getValue() override { return value; }
+private:
+	double value;
 };
 
 class StringObject : public MObject
 {
 public:
 	StringObject(QString value) : MObject(MType::String), value(value) {}
-	QString getValue() const { return value; }
+	virtual QVariant getValue() override { return value; }
 private:
 	QString value;
 };
@@ -75,12 +97,26 @@ class OperatorObject : public MObject
 public:
 	OperatorObject(const QString& opName, StringIntHash&& configData);
 	pointer getParams();
+	virtual pointer __forward__(pointer list) override;
+	virtual pointer __backward__(pointer list) override;
+private:
 	pointer forward(pointer list);
+	pointer backward(pointer list);
 	// backward类似
 private:
 	QSharedPointer<Operator> op;
 };
 
+class LossFunctionObject : public MObject
+{
+public:
+	LossFunctionObject(const QString& lossName, const QString& outputName);
+	virtual pointer __forward__(pointer list) override;
+	virtual pointer __backward__(pointer list) override;
+private:
+	QSharedPointer<LossFunction> loss;
+	QString outputName;
+};
 
 class Environment : public MObject
 {

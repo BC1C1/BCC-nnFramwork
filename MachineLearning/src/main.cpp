@@ -187,7 +187,7 @@ QPair<Graph, QHash<QString, GPointer>> buildMLPNet()
     fc2->setName("fc2");
     ops.insert("fc2", fc2);
     auto y = fc2->forward(h1r);
-
+    y->setName("y");
     Graph g;
     g.inputs.insert(x);
     g.outputs.insert(y);
@@ -202,13 +202,17 @@ void printJson(const QJsonObject& obj, bool compact = false)
 }
 int main() {
     Parser p;
-    p.setData(buildMLPNet());
-    auto forwardAst = p.parse(ParseMode::Forward);
-    printJson(forwardAst->toJson());
+    QHash<QString, QString> lossconfig;
+    lossconfig["y"] = "MSE";
+    p.setData(buildMLPNet(), "Adam", lossconfig);
+    auto astlist = p.parse();
+    printJson(astlist.define->toJson());
+    printJson(astlist.forward->toJson());
+    printJson(astlist.backward->toJson());
     Compiler c;
-    c.setAST(forwardAst);
-    auto codes = c.compileAST();
-    for (const auto& i : codes) {
-        std::cout << i.toString().toStdString() << std::endl;
+    c.setAST(astlist);
+    auto cache = c.compileAST();
+    for (const auto& code : cache) {
+        std::cout << code.toString().toStdString() << std::endl;
     }
 }
