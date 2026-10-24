@@ -9,6 +9,7 @@ extern "C" {
 
 	void launchFillInplace(float* g, size_t n, float value);
 	void launchAdd(float* ga, float* gb, float* gc, size_t n);
+	void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
 	void launchSub(float* ga, float* gb, float* gc, size_t n);
 	void launchSubInPlace(float* ga, float* gb, size_t n);
 	void launchScaleMul(float* ga, float* gb, size_t n, float value);

@@ -6,7 +6,7 @@
 #include "Operator.h"
 
 enum class MType {
-	Matrix, List, Int, String, Operator, Environment
+	Matrix, List, Int, String, Operator, Environment, None
 };
 
 class MObject
@@ -17,6 +17,10 @@ public:
 	MObject(MType type) : type(type) {}
 	MType getType() { return type; }
 	virtual ~MObject() = default;
+public:
+	virtual pointer __iadd__(pointer other) const {
+		throw std::runtime_error("the \"__iadd__\" hasn't been implemented");
+	}
 private:
 	MType type;
 };
@@ -48,6 +52,8 @@ public:
 		return data.data_gpu();
 	}
 	Matrix* matrix_ptr() { return &data; }
+public:
+	virtual pointer __iadd__(pointer other) const override;
 private:
 	Matrix data;
 };
@@ -83,8 +89,15 @@ public:
 	void setParentEnvir(pointer parent);
 	pointer getObject(const QString& name);
 	void assignHere(const QString& name, pointer object);
+	bool find(const QString& name);
 	;
 private:
 	QHash<QString, pointer> vars;
 	pointer parentEnvironment;
+};
+
+class NoneObject : public MObject
+{
+public:
+	NoneObject() : MObject(MType::None) {}
 };

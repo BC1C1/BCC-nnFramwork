@@ -26,5 +26,5 @@ void CrossEntropyLoss::reshape(size_t M, size_t N)
     if (logsoftmaxCache.rows() != M || logsoftmaxCache.cols() != N) {
         logsoftmaxCache = Matrix(M, N);
         softmaxCache = Matrix(M, N);
-   }
+    }
 }

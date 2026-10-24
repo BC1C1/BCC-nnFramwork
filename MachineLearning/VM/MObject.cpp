@@ -96,3 +96,56 @@ inline pointer Environment::getObject(const QString& name) {
 inline void Environment::assignHere(const QString& name, pointer object) {
 	vars[name] = object;
 }
+
+bool Environment::find(const QString& name)
+{
+	auto iter = vars.find(name);
+	if (iter != vars.end()) return true;
+	auto currEnvir = parentEnvironment;
+	while (currEnvir) {
+		auto envirObj = (Environment*)(currEnvir.get());
+		auto iter = envirObj->vars.find(name);
+		if (iter != envirObj->vars.end())
+			return true;
+		currEnvir = envirObj->parentEnvironment;
+	}
+	return false;
+}
+
+inline pointer MatrixObject::__iadd__(pointer other) const {
+	auto type = other->getType();
+	pointer result = nullptr;
+	switch (type)
+	{
+	case MType::Matrix: {
+		auto obj = (MatrixObject*)(other.get());
+		launchAddInPlace(data_gpu(), obj->data_gpu(), data.rows(), data.cols());
+		result = makeShared<NoneObject>();
+		break;
+	}
+	case MType::List: {
+
+		break;
+	}
+	case MType::Int: {
+
+		break;
+	}
+	case MType::String: {
+
+		break;
+	}
+	case MType::Operator: {
+
+		break;
+	}
+	case MType::Environment: {
+
+		break;
+	}
+	default:
+		break;
+	}
+	if (!result) throw std::runtime_error("right obj is invalid when calling __iadd__");
+	return result;
+}

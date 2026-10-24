@@ -1,6 +1,7 @@
 #include "iostream"
 #include "Parser.h"
 #include "qjsondocument.h"
+#include "Compiler.h"
 //using namespace cfg;
 //using Clock = std::chrono::high_resolution_clock;
 //using Duration = std::chrono::duration<double, std::milli>; 
@@ -149,7 +150,6 @@ QPair<Graph, QHash<QString, GPointer>> buildBasicLinearNet()
 {
     QHash<QString, GPointer> ops;
 
-    // 输入变量，不放进 QHash
     auto x = makeShared<VariableNode>("x");
 
     auto fc1 = makeShared<LinearOperatorNode>(4, 8);
@@ -191,7 +191,7 @@ QPair<Graph, QHash<QString, GPointer>> buildMLPNet()
     Graph g;
     g.inputs.insert(x);
     g.outputs.insert(y);
-    return { g, ops };                     // ops = { fc1, relu, fc2 }
+    return { g, ops };
 }
 void printJson(const QJsonObject& obj, bool compact = false)
 {
@@ -205,4 +205,10 @@ int main() {
     p.setData(buildMLPNet());
     auto forwardAst = p.parse(ParseMode::Forward);
     printJson(forwardAst->toJson());
+    Compiler c;
+    c.setAST(forwardAst);
+    auto codes = c.compileAST();
+    for (const auto& i : codes) {
+        std::cout << i.toString().toStdString() << std::endl;
+    }
 }

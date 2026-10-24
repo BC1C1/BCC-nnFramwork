@@ -33,6 +33,23 @@ extern "C" void launchAdd(float* ga, float* gb, float* gc, size_t n) {
 	addKernel<<<blocks, threads, 0, getStream()>>>(ga, gb, gc, n);
 }
 
+// add in place kernel
+__global__ void addInPlaceKernel(float* __restrict__ ga, float* __restrict__ gb, size_t M, size_t N) {
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= M || j >= N) return;
+	ga[i * N + j] += gb[i * N + j];
+}
+
+extern "C" void launchAddInPlace(float* ga, float* gb, size_t M, size_t N) {
+	dim3 threads = { 16, 16 };
+	dim3 blocks = {
+		static_cast<unsigned int>((threads.x + N - 1) / threads.x),
+		static_cast<unsigned int>((threads.y + M - 1) / threads.y)
+	};
+	addInPlaceKernel<<<blocks, threads, 0, getStream()>>>(ga, gb, M, N);
+}
+
 // sub kernel
 __global__ void subKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc, size_t n) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;

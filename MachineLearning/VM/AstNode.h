@@ -9,7 +9,8 @@
 using StringIntHash = QHash<QString, int>;
 Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
-	Block, Assignment, Variable, OperatorCall, List, OperatorDefine
+	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
+	InitOrAccumulate
 };
 
 class ANode {
@@ -29,9 +30,9 @@ public:
 	QVector<APointer> statements;
 };
 
-class AssignmentANode : public ANode {
+class InitOrAccumulateANode : public ANode {
 public:
-	AssignmentANode(APointer left, APointer right);
+	InitOrAccumulateANode(APointer left, APointer right);
 	virtual QJsonObject toJson() const override;
 	APointer right;
 	APointer left;
@@ -69,4 +70,22 @@ public:
 	virtual QJsonObject toJson() const override;
 	ListANode(QVector<APointer>&& elements);
 	QVector<APointer> elements;
+};
+
+class LossFuntionDefineANode : public ANode
+{
+public:
+	LossFuntionDefineANode(const QString& lossName);
+	virtual QJsonObject toJson() const override;
+	QString lossName;
+};
+
+class LossFunctionCallANode : public ANode
+{
+public:
+	LossFunctionCallANode(const QString& lossName, APointer pred, APointer real);
+	virtual QJsonObject toJson() const override;
+	QString lossName;
+	APointer pred;
+	APointer real;
 };

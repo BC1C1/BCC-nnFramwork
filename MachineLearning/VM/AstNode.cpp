@@ -15,15 +15,15 @@ QJsonObject BlockANode::toJson() const
 	return ret;
 }
 
-AssignmentANode::AssignmentANode(APointer left, APointer right)
-	: ANode(ANodeType::Assignment), left(left), right(right)
+InitOrAccumulateANode::InitOrAccumulateANode(APointer left, APointer right)
+	: ANode(ANodeType::InitOrAccumulate), left(left), right(right)
 {
 }
 
-QJsonObject AssignmentANode::toJson() const
+QJsonObject InitOrAccumulateANode::toJson() const
 {
 	QJsonObject ret;
-	ret["type"] = "Assignment";
+	ret["type"] = "InitOrAccumulate";
 	ret["left"] = left->toJson();
 	ret["right"] = right->toJson();
 	return ret;
@@ -90,4 +90,32 @@ QJsonObject ListANode::toJson() const
 ListANode::ListANode(QVector<APointer>&& elements)
 	: ANode(ANodeType::List), elements(elements)
 {
+}
+
+LossFuntionDefineANode::LossFuntionDefineANode(const QString& lossName)
+	: ANode(ANodeType::LossDefine), lossName(lossName)
+{
+}
+
+QJsonObject LossFuntionDefineANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "LossDefine";
+	ret["lossName"] = lossName;
+	return ret;
+}
+
+LossFunctionCallANode::LossFunctionCallANode(const QString& lossName, APointer pred, APointer real)
+	: ANode(ANodeType::LossCall), lossName(lossName), pred(pred), real(real)
+{
+}
+
+QJsonObject LossFunctionCallANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "LossCall";
+	ret["lossName"] = lossName;
+	ret["pred"] = pred->toJson();
+	ret["real"] = real->toJson();
+	return ret;
 }

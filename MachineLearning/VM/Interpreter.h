@@ -11,7 +11,7 @@
 //	LOAD_NAME,		// [] -> [object from environment]
 //	STORE_VAR,		// [obj] -> []
 //	CREATE_OP,		// [stringObject] -> [operatorObject]
-//	FORWARD,		// [listObject, operatorObject] -> [listObject]
+//	FORWARD,		// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
 //	HALT
 //};
 
@@ -29,16 +29,17 @@ public:
 	void run() {
 		while (true) {
 			auto currCodeType = codes[PC].code;
-			auto& operand = codes[PC].oprand;
+			auto& operand = codes[PC].operand;
 			switch (currCodeType)
 			{
-			case Code::LOAD_INT:	execute_load_int(operand);		break;
-			case Code::LOAD_STRING:	execute_load_string(operand);	break;
-			case Code::LOAD_LIST:	execute_load_list();			break;
-			case Code::LOAD_NAME:	execute_load_name(operand);		break;
-			case Code::STORE_VAR:	execute_store_var(operand);		break;
-			case Code::CREATE_OP:	execute_create_op(operand);		break;
-			case Code::FORWARD:		execute_forward(operand);		break;
+			case Code::LOAD_INT:			execute_load_int(operand);				break;
+			case Code::LOAD_STRING:			execute_load_string(operand);			break;
+			case Code::LOAD_LIST:			execute_load_list();					break;
+			case Code::LOAD_NAME:			execute_load_name(operand);				break;
+			case Code::STORE_VAR:			execute_store_var(operand);				break;
+			case Code::CREATE_OP:			execute_create_op(operand);				break;
+			case Code::FORWARD:				execute_forward(operand);				break;
+			case Code::INITORACCUMULATE:	execute_init_or_accumulate(operand);	break;
 			case Code::HALT:		return;
 			default:
 				throw;
@@ -64,9 +65,8 @@ private:
 		auto intObj = valueStack.pop();
 		assert(intObj->getType() == MType::Int);
 		auto value = ((IntObject*)(intObj.get()))->getValue();
-		QVector<pointer> listContainer;
-		listContainer.reserve(value);
-		for (int i = listContainer.size() - 1; i >= 0; i++) {
+		QVector<pointer> listContainer(value);
+		for (int i = listContainer.size() - 1; i >= 0; i--) {
 			listContainer[i] = valueStack.pop();
 		}
 		auto obj = makeShared<ListObject>(std::move(listContainer));
@@ -82,6 +82,17 @@ private:
 		auto obj = valueStack.pop();
 		envir->assignHere(name, obj);
 	}
+	void execute_init_or_accumulate(QVariant& operand) {
+		QString name = operand.toString();
+		auto ret = envir->find(name);
+		if (ret) {
+			auto obj = envir->getObject(name);
+			obj->__iadd__(valueStack.pop());
+		}
+		else {
+			envir->assignHere(name, valueStack.pop());
+		}
+	}
 	void execute_create_op(QVariant& operand) {
 		auto configData = operand.value<StringIntHash>();
 		auto stringObj = valueStack.pop();
@@ -95,7 +106,11 @@ private:
 		auto paramlist = valueStack.pop();
 		auto opObj = (OperatorObject*)(operatorObj.get());
 		auto result = opObj->forward(paramlist);
-		valueStack.push(result);
+		assert(result->getType() == MType::List);
+		auto& elements = ((ListObject*)(result.get()))->getData();
+		for (auto ele : elements) {
+			valueStack.push(ele);
+		}
 	}
 private:
 	QVector<Instruction> codes;

@@ -21,22 +21,34 @@
 class Model
 {
 public:
-	Model() : op(nullptr), lossFunction(nullptr) {}
-	void setOptimizer(std::shared_ptr<SGD> o) { this->op = o; }
-	void setLossFunction(std::shared_ptr<LossFunction> loss) { this->lossFunction = loss; }
-	void setLearningRate(double newLearningRate) { op->setLearningRate(newLearningRate); }
-	double getLearningRate() const { return op->getLR(); }
+	Model() : batchsize(16) {}
+	void setOptimizer(const QString& OptimizerName) { this->OptimizerName = OptimizerName; }
+	void setLossFunction(const QString& lossFunctionName) { this->lossFunctionName = lossFunctionName; }
+	void setBatchsize(size_t newSize) { batchsize = newSize; }
 
+protected:
 	virtual void forward() {
-		addLinear("123", 1, 2);
+		// 示例，未来这是纯虚
+		addLinear("123", 1, 2); // 最好在构造函数里
 		auto x = makeInput("x");
 		auto y = getLayer("123")->forward(x);
-		addOutput(y);
+		addOutput(y, "y");
 	}
+public:
 	GPointer makeInput(const QString& name) {
 		auto obj = makeShared<VariableNode>(name);
 		graph.inputs.insert(obj);
 		return obj;
+	}
+	void addOutput(GPointer var, const QString& name) {
+		var->setName(name);
+		graph.outputs.insert(var);
+	}
+	void bindInput(const QString& inputName, const Matrix& inputData) {
+		DataSet[inputName] = inputData;
+	}
+	void bindOutputTarget(const QString& outputName, const Matrix& outputData) {
+		DataSet[outputName] = outputData;
 	}
 	void addLinear(const QString& name, size_t I, size_t O) {
 		auto obj = makeShared<LinearOperatorNode>(I, O);
@@ -77,23 +89,33 @@ public:
 		if (iter == layers.end()) throw;
 		return iter.value();
 	}
-	void addOutput(GPointer var) {
-		graph.outputs.insert(var);
-	}
     void predict() {
-        forward();
+		// TODO:
+		// 如果需要编译，build()
+		// 1.加载一次数据，调用解释器的设置接口(具体逻辑要看后面循环构造怎么做)
+		// 2.选择仅前向，执行
     }
     void train() {
-        forward();
+		// TODO:
+		// 如果需要编译，build()
+		// 1.加载数据，调用解释器接口
+		// 2.选择训练，执行
     }
 	QPair<Graph, QHash<QString, GPointer>> getGraphData() {
 		return qMakePair<Graph, QHash<QString, GPointer>>(graph, layers);
 	}
 private:
+	void build() {
+		// 校验(数据名称绑定)
+		// 初始化Core
+		// 编译
+	}
+private:
 	Graph graph;
 	QHash<QString, GPointer> layers;
-	std::shared_ptr<SGD> op;
-	std::shared_ptr<LossFunction> lossFunction;
-
+	QString OptimizerName;
+	QString lossFunctionName;
+	QHash<QString, Matrix> DataSet;
+	size_t batchsize;
 };
 
