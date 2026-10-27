@@ -1,6 +1,8 @@
 find_package(Qt5 REQUIRED COMPONENTS Core)
 
 add_executable(MachineLearning
+VM/Core.h
+VM/Core.cpp
 VM/AstNode.h
 VM/Parser.h
 VM/Parser.cpp

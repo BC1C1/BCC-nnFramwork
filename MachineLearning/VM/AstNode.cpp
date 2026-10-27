@@ -1,5 +1,19 @@
 #include "AstNode.h"
 
+QString BinaryOpToQString(BinaryOp binaryOp)
+{
+	switch (binaryOp)
+	{
+	case BinaryOp::LT:		return QStringLiteral("LT"); 
+	case BinaryOp::LE:		return QStringLiteral("LE");
+	case BinaryOp::EQ:		return QStringLiteral("EQ");
+	case BinaryOp::GE:		return QStringLiteral("GE");
+	case BinaryOp::GT:		return QStringLiteral("GT");
+	case BinaryOp::NE:		return QStringLiteral("NE");
+	}
+	return QStringLiteral("UNKNOWN");
+}
+
 ANode::ANode(ANodeType type) : type(type) {}
 
 BlockANode::BlockANode(QVector<APointer>&& statements) : ANode(ANodeType::Block), statements(statements) {}
@@ -15,8 +29,8 @@ QJsonObject BlockANode::toJson() const
 	return ret;
 }
 
-InitOrAccumulateANode::InitOrAccumulateANode(APointer left, APointer right)
-	: ANode(ANodeType::InitOrAccumulate), left(left), right(right)
+InitOrAccumulateANode::InitOrAccumulateANode(APointer left, APointer right, bool isNeedToUnpack)
+	: ANode(ANodeType::InitOrAccumulate), left(left), right(right), isNeedToUnpack(isNeedToUnpack)
 {
 }
 
@@ -26,6 +40,7 @@ QJsonObject InitOrAccumulateANode::toJson() const
 	ret["type"] = "InitOrAccumulate";
 	ret["left"] = left->toJson();
 	ret["right"] = right->toJson();
+	ret["isNeedToUnpack"] = isNeedToUnpack ? "true" : "false";
 	return ret;
 }
 
@@ -118,5 +133,113 @@ QJsonObject LossFunctionCallANode::toJson() const
 	ret["lossName"] = lossName;
 	ret["pred"] = pred->toJson();
 	ret["real"] = real->toJson();
+	return ret;
+}
+
+OptimizerDefineANode::OptimizerDefineANode(const QString& optimizerName)
+	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName)
+{
+}
+
+QJsonObject OptimizerDefineANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "OptimizerDefine";
+	ret["optimizerName"] = optimizerName;
+	return ret;
+}
+
+TrainWhileANode::TrainWhileANode(APointer condition,
+	APointer loadDataAndClear, APointer forward, APointer backward, APointer update) 
+	: ANode(ANodeType::TrainWhileANode), condition(condition), 
+	loadDataAndClear(loadDataAndClear), forward(forward), backward(backward), update(update)
+{
+}
+
+QJsonObject TrainWhileANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "TrainWhile";
+	ret["condition"] = condition->toJson();
+	ret["loadDataAndClear"] = loadDataAndClear->toJson();
+	ret["forward"] = forward->toJson();
+	ret["backward"] = backward->toJson();
+	ret["update"] = update->toJson();
+	return ret;
+}
+
+Binary::Binary(BinaryOp op, APointer left, APointer right)
+	: ANode(ANodeType::Binary), left(left), right(right), op(op)
+{
+}
+
+QJsonObject Binary::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Binary";
+	ret["left"] = left->toJson();
+	ret["right"] = right->toJson();
+	ret["op"] = BinaryOpToQString(op);
+	return ret;
+}
+
+AssignmentANode::AssignmentANode(APointer left, APointer right, bool isNeedToUnpack)
+	: ANode(ANodeType::Assignment), left(left), right(right), isNeedToUnpack(isNeedToUnpack)
+{
+}
+
+QJsonObject AssignmentANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Assignment";
+	ret["left"] = left->toJson();
+	ret["right"] = right->toJson();
+	ret["isNeedToUnpack"] = isNeedToUnpack ? "true" : "false";
+	return ret;
+}
+
+QJsonObject NoneANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "None";
+	return ret;
+}
+
+AttributeANode::AttributeANode(APointer caller, const QString& name)
+	: ANode(ANodeType::Attribute), caller(caller), attributeName(name)
+{
+}
+
+QJsonObject AttributeANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Attribute";
+	ret["caller"] = caller->toJson();
+	ret["attribute"] = attributeName;
+	return ret;
+}
+
+OptimizerCallANode::OptimizerCallANode(const QString& optimizerName) 
+	: ANode(ANodeType::OptimizerCall), optimizerName(optimizerName)
+{
+}
+
+QJsonObject OptimizerCallANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "OptimizerCall";
+	ret["optimizerName"] = optimizerName;
+	return ret;
+}
+
+ToUndefineANode::ToUndefineANode(const QString& varName) : ANode(ANodeType::ToUndefine), varName(varName)
+{
+}
+
+QJsonObject ToUndefineANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "ToUndefine";
+	ret["varName"] = varName;
 	return ret;
 }

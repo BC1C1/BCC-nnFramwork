@@ -138,7 +138,27 @@ bool Environment::find(const QString& name)
 	return false;
 }
 
-pointer MatrixObject::__iadd__(pointer other) const {
+void Environment::deleteVar(const QString& name)
+{
+	auto iter = vars.find(name);
+	if (iter != vars.end()) {
+		vars.erase(iter);
+		return;
+	}
+	auto currEnvir = parentEnvironment;
+	while (currEnvir) {
+		auto envirObj = (Environment*)(currEnvir.get());
+		auto iter = envirObj->vars.find(name);
+		if (iter != envirObj->vars.end()) {
+			envirObj->vars.erase(iter);
+			return;
+		}
+		currEnvir = envirObj->parentEnvironment;
+	}
+	// 没找到静默退出
+}
+
+pointer MatrixObject::__iadd__(pointer other) {
 	auto type = other->getType();
 	pointer result = nullptr;
 	switch (type)
@@ -219,3 +239,120 @@ pointer LossFunctionObject::__backward__(pointer list)
 	return makeShared<ListObject>(std::move(ret));
 }
 
+OptimizerObject::OptimizerObject(const QString& optimizerName) : MObject(MType::Optimizer)
+{
+	if (optimizerName == "Adam") {
+		optimizer = makeShared<Optimizer>();
+	}
+}
+
+void OptimizerObject::__update__()
+{
+	optimizer->step();
+}
+
+DatasetObject::DatasetObject(size_t validsize, size_t batchsize, Matrix input, Matrix real)
+	: MObject(MType::Dataset), input(input), real(real), validsize(validsize), batchsize(batchsize),
+	randomlist(nullptr), batchptr(validsize)
+{
+	assert(input.rows() == real.rows()); // 这个校验上层做
+	std::mt19937 rng(42);
+	std::vector<size_t> list(input.rows());
+	std::iota(list.begin(), list.end(), 0);
+	std::shuffle(list.begin(), list.end(), rng);
+	size_t size = sizeof(size_t) * input.rows();
+	cudaMallocAsync_throw(&randomlist, size);
+	cudaMemcpy(randomlist, list.data(), size, cudaMemcpyHostToDevice);
+}
+
+DatasetObject::~DatasetObject()
+{
+	cudaFreeAsync_throw(randomlist);
+}
+
+pointer DatasetObject::__getattribute__(const QString& attrName)
+{
+	if (attrName == "next_batch") {
+		return getNextBatchSet();
+	}
+	if (attrName == "valid_set") {
+		return getValidSet();
+	}
+	throw std::runtime_error(QString("Error: Attribute %1 does not exist").arg(attrName).toStdString());
+}
+
+pointer DatasetObject::getValidSet()
+{
+	// 不做校验，validsize总是小，model层只能控制百分比
+	assert(validsize <= input.rows());
+	auto validinput = input.sliceRowsByIndex(randomlist, validsize);
+	auto validreal = real.sliceRowsByIndex(randomlist, validsize);
+	auto iobj = makeShared<MatrixObject>(validinput);
+	auto robj = makeShared<MatrixObject>(validreal);
+	QVector<pointer> list{ iobj, robj };
+	return makeShared<ListObject>(std::move(list));
+}
+
+pointer DatasetObject::getNextBatchSet()
+{
+	// drop_last = true;
+	size_t* beginidx = randomlist + batchptr;
+	auto nextBatchPtr = batchptr + batchsize;
+	if (nextBatchPtr > input.rows()) {
+		return makeShared<NoneObject>();
+	}
+	auto batchinput = input.sliceRowsByIndex(beginidx, batchsize);
+	auto batchreal = real.sliceRowsByIndex(beginidx, batchsize);
+	batchptr = nextBatchPtr;
+	auto iobj = makeShared<MatrixObject>(batchinput);
+	auto robj = makeShared<MatrixObject>(batchreal);
+	QVector<pointer> list{ iobj, robj };
+	return makeShared<ListObject>(std::move(list));
+}
+
+pointer BoolObject::__ne__(pointer right) const
+{
+	auto rightType = right->getType();
+	switch (rightType)
+	{
+	case MType::None: {
+		return makeShared<BoolObject>(false);
+		break;
+	}
+	case MType::Bool: {
+		auto value = right->getValue().toBool() != this->value;
+		return makeShared<BoolObject>(value);
+		break;
+	}
+	default: {
+		throw std::runtime_error("No matching operator: !=");
+		break;
+	}
+	}
+}
+
+pointer BoolObject::__and__(pointer right) const
+{
+	auto rightType = right->getType();
+	switch (rightType)
+	{
+	case MType::None: {
+		return makeShared<BoolObject>(false);
+		break;
+	}
+	case MType::Bool: {
+		auto value = right->getValue().toBool() == this->value;
+		return makeShared<BoolObject>(value);
+		break;
+	}
+	default: {
+		throw std::runtime_error("No matching operator: !=");
+		break;
+	}
+	}
+}
+
+pointer NoneObject::__ne__(pointer right) const
+{
+	return makeShared<BoolObject>(right->getType() != MType::None);
+}

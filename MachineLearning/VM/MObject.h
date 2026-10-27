@@ -7,9 +7,12 @@
 #include "LossFunction.h"
 #include "MSELoss.h"
 #include "CrossEntropyLoss.h"
+#include "SGD.h"
+#include "Optimizer.h"
 
 enum class MType {
-	Matrix, List, Int, String, Operator, Environment, None, LossFunction, Float
+	Matrix, List, Int, String, Operator, Environment, None, LossFunction, Float, Bool,
+	Optimizer, Frame, Dataset
 };
 
 class MObject
@@ -25,7 +28,7 @@ public:
 		throw std::runtime_error("the \"getValue\" hasn't been implemented");
 	}
 public:
-	virtual pointer __iadd__(pointer other) const {
+	virtual pointer __iadd__(pointer other) {
 		throw std::runtime_error("the \"__iadd__\" hasn't been implemented");
 	}
 	virtual pointer __forward__(pointer list) {
@@ -34,9 +37,23 @@ public:
 	virtual pointer __backward__(pointer list) {
 		throw std::runtime_error("the \"__backward__\" hasn't been implemented");
 	}
+	virtual pointer __getattribute__(const QString& name) {
+		throw std::runtime_error("the \"__getattribute__\" hasn't been implemented");
+	}
+	virtual pointer __ne__(pointer right) const {
+		throw std::runtime_error("the \"__ne__\" hasn't been implemented");
+	}
+	virtual pointer __and__(pointer right) const {
+		throw std::runtime_error("the \"__and__\" hasn't been implemented");
+	}
+	virtual void __update__() {
+		throw std::runtime_error("the \"__update__\" hasn't been implemented");
+	}
 private:
 	MType type;
 };
+
+class ListObject;
 
 class IntObject : public MObject
 {
@@ -54,6 +71,17 @@ public:
 	virtual QVariant getValue() override { return value; }
 private:
 	double value;
+};
+
+class BoolObject : public MObject
+{
+public:
+	BoolObject(bool value) : MObject(MType::Bool), value(value) {}
+	virtual QVariant getValue() override { return value; }
+	virtual pointer __ne__(pointer right) const override;
+	virtual pointer __and__(pointer righ) const override;
+private:
+	bool value;
 };
 
 class StringObject : public MObject
@@ -75,9 +103,26 @@ public:
 	}
 	Matrix* matrix_ptr() { return &data; }
 public:
-	virtual pointer __iadd__(pointer other) const override;
+	virtual pointer __iadd__(pointer other) override;
 private:
 	Matrix data;
+};
+
+class DatasetObject : public MObject
+{
+public:
+	DatasetObject(size_t validsize, size_t batchsize, Matrix input, Matrix real);
+	virtual ~DatasetObject();
+public:
+	virtual pointer __getattribute__(const QString& attrName) override;
+private:
+	pointer getValidSet();
+	pointer getNextBatchSet();
+private:
+	Matrix input, real;
+	size_t validsize, batchsize;
+	size_t* randomlist;
+	size_t batchptr;
 };
 
 class ListObject : public MObject
@@ -118,6 +163,24 @@ private:
 	QString outputName;
 };
 
+class OptimizerObject : public MObject
+{
+public:
+	OptimizerObject(const QString& optimizerName);
+	virtual void __update__() override;
+private:
+	QSharedPointer<OptimizerBase> optimizer;
+};
+
+class NoneObject : public MObject
+{
+public:
+	NoneObject() : MObject(MType::None) {}
+
+	virtual pointer __ne__(pointer right) const override;
+};
+
+
 class Environment : public MObject
 {
 public:
@@ -126,14 +189,25 @@ public:
 	pointer getObject(const QString& name);
 	void assignHere(const QString& name, pointer object);
 	bool find(const QString& name);
+	void deleteVar(const QString& name);
+	void clear() { vars.clear(); }
 	;
 private:
 	QHash<QString, pointer> vars;
 	pointer parentEnvironment;
 };
 
-class NoneObject : public MObject
+class FrameObject : public MObject
 {
 public:
-	NoneObject() : MObject(MType::None) {}
+	enum class FrameType {
+		WHILE
+	};
+public:
+	FrameObject(FrameType type) : MObject(MType::Frame), frameType(type) {}
+	void setBeginAndEndPC(size_t beginPC, size_t endPC) { this->beginPC = beginPC; this->endPC = endPC; }
+	FrameType getFrameType() const { return frameType; }
+	FrameType frameType;
+	size_t beginPC;
+	size_t endPC;
 };

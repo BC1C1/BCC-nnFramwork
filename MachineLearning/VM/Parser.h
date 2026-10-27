@@ -27,6 +27,9 @@ private:
 
 	APointer parseOperatorDefines();
 	QVector<APointer> parseLossFuntionDefine();
+	APointer parseOptimizerDefine();
+
+	APointer makeInnerLoop(AstList& astlist, bool isTrain = true);
 
 private:
 	Graph graph;

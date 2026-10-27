@@ -2,7 +2,7 @@
 #include <memory>
 #include <qsharedpointer.h>
 #include "Operator.h"
-class SGD
+class OptimizerBase
 {
 public:
  	virtual void step() = 0;
@@ -10,6 +10,6 @@ public:
     virtual void setLearningRate(float learningrate) = 0;
     virtual float getLR() const = 0;
 
-    virtual ~SGD() = default;
+    virtual ~OptimizerBase() = default;
 };
 

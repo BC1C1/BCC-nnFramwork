@@ -7,15 +7,26 @@ QString CodeToQString(Code code)
 	case Code::LOAD_INT:		return QStringLiteral("LOAD_INT");
 	case Code::LOAD_STRING:		return QStringLiteral("LOAD_STRING");
 	case Code::LOAD_LIST:		return QStringLiteral("LOAD_LIST");
+	case Code::LOAD_NONE:		return QStringLiteral("LOAD_NONE");
 	case Code::LOAD_NAME:		return QStringLiteral("LOAD_NAME");
 	case Code::STORE_VAR:		return QStringLiteral("STORE_VAR");
 	case Code::CREATE_OP:		return QStringLiteral("CREATE_OP");
 	case Code::FORWARD:			return QStringLiteral("FORWARD");
+	case Code::UPDATE:			return QStringLiteral("UPDATE");
 	case Code::HALT:			return QStringLiteral("HALT");
 	case Code::ADD:				return QStringLiteral("ADD");
 	case Code::INITORACCUMULATE:return QStringLiteral("INITORACCUMULATE");
 	case Code::BACKWARD:		return QStringLiteral("BACKWARD");
 	case Code::CREATE_LOSS:		return QStringLiteral("CREATE_LOSS");
+	case Code::JUMP:			return QStringLiteral("JUMP");
+	case Code::JUMP_IF_FALSE:	return QStringLiteral("JUMP_IF_FALSE");
+	case Code::MAKE_WHILE:		return QStringLiteral("MAKE_WHILE");
+	case Code::WHILE_END:		return QStringLiteral("WHILE_END");
+	case Code::UNPACK:			return QStringLiteral("UNPACK");
+	case Code::TOUNDEFINE:		return QStringLiteral("TOUNDEFINE");
+	case Code::NE:				return QStringLiteral("NE");
+	case Code::AND:				return QStringLiteral("AND");
+	case Code::LOAD_ATTR:		return QStringLiteral("LOAD_ATTR");
 	}
 	return QStringLiteral("UNKNOWN");
 }

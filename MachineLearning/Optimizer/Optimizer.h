@@ -8,7 +8,7 @@
 #include "SGD.h"
 #include "Operator.h"
 
-class Optimizer : public SGD
+class Optimizer : public OptimizerBase
 {
 public:
 	Optimizer() : learning_rate(cfg::learning_rate), b1(cfg::momentum), b2(cfg::b2), epsilon(cfg::epsilon), t(0) {}

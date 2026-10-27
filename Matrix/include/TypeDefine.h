@@ -183,7 +183,7 @@ public:
 		size_t N = std::min(n, rows());
 		size_t c = cols();
 		Matrix ret(N, c);
-		launchSliceRowsByIndex(data_gpu(), ret.data_gpu(), rows(), cols(), n, indexes_gpu);
+		launchSliceRowsByIndex(data_gpu(), ret.data_gpu(), rows(), cols(), N, indexes_gpu);
 		return ret;
 	}
 	template <typename F>

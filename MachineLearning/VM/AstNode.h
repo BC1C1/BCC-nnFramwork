@@ -10,7 +10,16 @@ using StringIntHash = QHash<QString, int>;
 Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
-	InitOrAccumulate
+	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
+	ToUndefine
+};
+
+enum class BinaryOp;
+QString BinaryOpToQString(BinaryOp op);
+
+enum class BinaryOp {
+	//LT, LE, EQ, GE, GT, 
+	NE, AND
 };
 
 class ANode {
@@ -32,10 +41,49 @@ public:
 
 class InitOrAccumulateANode : public ANode {
 public:
-	InitOrAccumulateANode(APointer left, APointer right);
+	InitOrAccumulateANode(APointer left, APointer right, bool isNeedToUnpack = false);
 	virtual QJsonObject toJson() const override;
 	APointer right;
 	APointer left;
+	bool isNeedToUnpack;
+};
+
+class AssignmentANode : public ANode {
+public:
+	AssignmentANode(APointer left, APointer right, bool isNeedToUnpack = false);
+	virtual QJsonObject toJson() const override;
+	APointer left;
+	APointer right;
+	bool isNeedToUnpack;
+};
+
+class TrainWhileANode : public ANode {
+public:
+	TrainWhileANode(APointer condition, 
+		APointer loadDataAndClear, APointer forward, APointer backward, APointer update);
+	virtual QJsonObject toJson() const override;
+	APointer condition;
+	APointer loadDataAndClear;
+	APointer forward;
+	APointer backward;
+	APointer update;
+};
+
+class Binary : public ANode {
+public:
+	Binary(BinaryOp op, APointer left, APointer right);
+	virtual QJsonObject toJson() const override;
+	BinaryOp op;
+	APointer left;
+	APointer right;
+};
+
+class AttributeANode : public ANode {
+public:
+	AttributeANode(APointer caller, const QString& name);
+	virtual QJsonObject toJson() const override;
+	APointer caller;
+	QString attributeName;
 };
 
 class VariableANode : public ANode
@@ -44,6 +92,13 @@ public:
 	VariableANode(const QString& name);
 	virtual QJsonObject toJson() const override;
 	QString name;
+};
+
+class NoneANode : public ANode
+{
+public:
+	NoneANode() : ANode(ANodeType::None) {}
+	virtual QJsonObject toJson() const override;
 };
 
 class OperatorCallANode : public ANode
@@ -89,6 +144,30 @@ public:
 	QString lossName;
 	APointer pred;
 	APointer real;
+};
+
+class OptimizerDefineANode : public ANode
+{
+public:
+	OptimizerDefineANode(const QString& optimizerName);
+	virtual QJsonObject toJson() const override;
+	QString optimizerName;
+};
+
+class OptimizerCallANode : public ANode
+{
+public:
+	OptimizerCallANode(const QString& optimizerName);
+	virtual QJsonObject toJson() const override;
+	QString optimizerName;
+};
+
+class ToUndefineANode : public ANode
+{
+public:
+	ToUndefineANode(const QString& varName);
+	virtual QJsonObject toJson() const override;
+	QString varName;
 };
 
 struct AstList

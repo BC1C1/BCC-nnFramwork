@@ -42,7 +42,7 @@ void Parser::parseForwardAndBackward(AstList& astlist)
 		auto outputlist = makeShared<ListANode>(std::move(outputs));
 		auto binputlist = makeShared<ListANode>(std::move(binputs));
 		auto opCall = makeShared<OperatorCallANode>(obj->getName(), inputlist);
-		forwardStatements.append(makeShared<InitOrAccumulateANode>(outputlist, opCall));
+		forwardStatements.append(makeShared<AssignmentANode>(outputlist, opCall));
 		auto bopCall = makeShared<OperatorCallANode>(obj->getName(), binputlist);
 		backwardStatements.append(makeShared<InitOrAccumulateANode>(boutputlist, bopCall));
 	}
@@ -98,7 +98,7 @@ QVector<APointer> Parser::parseLoss(bool isForward)
 			auto left = makeShared<ListANode>(std::move(losslist));
 			auto realObj = makeShared<VariableANode>(realName);
 			auto call = makeShared<LossFunctionCallANode>(lossFunctionName, predObj, realObj);
-			forwardStatement.append(makeShared<InitOrAccumulateANode>(left, call));
+			forwardStatement.append(makeShared<AssignmentANode>(left, call));
 		}
 		return forwardStatement;
 	}
@@ -185,6 +185,7 @@ APointer Parser::parseOperatorDefines() {
 		}
 	}
 	statements.append(parseLossFuntionDefine());
+	statements.append(parseOptimizerDefine());
 	return makeShared<BlockANode>(std::move(statements));
 }
 
@@ -196,3 +197,80 @@ QVector<APointer> Parser::parseLossFuntionDefine()
 	}
 	return ret;
 }
+
+APointer Parser::parseOptimizerDefine()
+{
+	return makeShared<OptimizerDefineANode>(optimizerName);
+}
+
+APointer Parser::makeInnerLoop(AstList& astlist, bool isTrain)
+{
+	// 先忽略isTrain
+	// while list != None:
+	//  clear()
+	//	batch_input, batch_real = list
+	//	forward()
+	//	backward()
+	//	update()
+	//	list = dataset.next_batch
+	// outputName set, 实际上lossConfig的键更好，当然可以是graph.output，后者更清晰
+	auto& outputSet = graph.outputs;
+	QVector<QString> outputNames;
+	for (const auto& o : outputSet) {
+		auto obj = (VariableNode*)(o.get());
+		outputNames.append(obj->getName());
+	}
+	QSet<QString> varNames;
+	for (const auto& p : ops.values()) {
+		for (const auto& varNode : p->getInputs()) {
+			varNames.insert(varNode.toStrongRef()->getName());
+		}
+		for (const auto& varNode : p->getNexts()) {
+			varNames.insert(varNode->getName());
+		}
+	}
+	// assign -- load data
+	QVector<APointer> block1list;
+	QVector<APointer> block2list;
+	QVector<APointer> conditions;
+	//清理
+	for (const QString& needToClear : varNames) {
+		block1list.append(makeShared<ToUndefineANode>(needToClear + "_grad"));
+	}
+	block2list.append(makeShared<OptimizerCallANode>(optimizerName));
+	for (const QString& name : outputNames) {
+		auto opleft = makeShared<VariableANode>(name + "_list");
+		auto partCondition = makeShared<Binary>(BinaryOp::NE, opleft, makeShared<NoneANode>());
+		conditions.append(partCondition);
+
+		QString inputName = name + "_batch_input";
+		QString realName = name + "_batch_real";
+		auto input = makeShared<VariableANode>(inputName);
+		auto real = makeShared<VariableANode>(realName);
+		QVector<APointer> leftlist{ input, real };
+		APointer right = makeShared<VariableANode>(name + "_list");
+		auto leftlistObj = makeShared<ListANode>(std::move(leftlist));
+		auto assign = makeShared<AssignmentANode>(leftlistObj, right, true);
+		// unpack 是必要的，这里没法表达自动展开，但是无论如何右边只是一个name而不是list
+		block1list.append(assign);
+
+		// 再次赋值
+		auto left2 = makeShared<VariableANode>(name + "_list");
+		auto caller = makeShared<VariableANode>(name + "_dataset");
+		auto attr = makeShared<AttributeANode>(caller, "next_batch");
+		QVector<APointer> left2list{ left2 };
+		auto left2obj = makeShared<ListANode>(std::move(left2list));
+		auto assign2 = makeShared<AssignmentANode>(left2obj, attr);
+		block2list.append(assign2);
+	}
+	APointer condition = conditions[0]; // 一个总是有的
+	for (size_t i = 1; i < conditions.size(); i++) {
+		condition = makeShared<Binary>(BinaryOp::AND, condition, conditions[i]);
+	}
+
+	auto phase1 = makeShared<BlockANode>(std::move(block1list));
+	auto phase4 = makeShared<BlockANode>(std::move(block2list));
+
+	return makeShared<TrainWhileANode>(condition, phase1, astlist.forward, astlist.backward, phase4);
+}
+

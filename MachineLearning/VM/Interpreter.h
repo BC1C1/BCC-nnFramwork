@@ -15,7 +15,12 @@
 //	BACKWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
 //	ADD,				// [obj1, obj2] -> [obj_ret]
 //	INITORACCUMULATE,	// if operand is in environment, add in place, else assign. [obj] -> []
-//	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> []
+//	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> [lossObj]
+//	CREATE_OPTIMIZER,	// [strobj(optimizername)] -> [optimizerObj]
+//	JUMP_IF_FALSE,		// [boolObj] -> [], PC = operand.toInt()
+//	JUMP,				// [] -> [], PC = operand.toInt()
+//	MAKE_WHILE,			// [intObj, intObj] -> [], frameStack: [] -> [frameObj(while)]
+//	WHILE_END,			// frameStack: [frameObj(while)] -> []
 //	HALT
 //};
 
@@ -30,8 +35,17 @@ public:
 	void setCode(const QVector<Instruction>& codes) {
 		this->codes = codes;
 	}
+	void setDataSet(const QString& setName, const Matrix& data) {
+		envir->assignHere(setName, makeShared<MatrixObject>(data));
+	}
+	void setDataSet(const QHash<QString, Matrix>& dataSet) {
+		for (auto iter = dataSet.begin(); iter != dataSet.end(); ++iter) {
+			setDataSet(iter.key(), iter.value());
+		}
+	}
 	void run() {
 		while (true) {
+			bool isGo = true;
 			auto currCodeType = codes[PC].code;
 			auto& operand = codes[PC].operand;
 			switch (currCodeType)
@@ -39,18 +53,31 @@ public:
 			case Code::LOAD_INT:			execute_load_int(operand);				break;
 			case Code::LOAD_STRING:			execute_load_string(operand);			break;
 			case Code::LOAD_LIST:			execute_load_list();					break;
+			case Code::LOAD_NONE:			execute_load_none();					break;
 			case Code::LOAD_NAME:			execute_load_name(operand);				break;
+			case Code::LOAD_ATTR:			execute_load_attr(operand);				break;
 			case Code::STORE_VAR:			execute_store_var(operand);				break;
 			case Code::CREATE_OP:			execute_create_op(operand);				break;
 			case Code::CREATE_LOSS:			execute_create_loss();					break;
+			case Code::CREATE_OPTIMIZER:	execute_create_optimizer();				break;
 			case Code::FORWARD:				execute_forward(operand);				break;
 			case Code::BACKWARD:			execute_backward(operand);				break;
+			case Code::UPDATE:				execute_update();						break;
 			case Code::INITORACCUMULATE:	execute_init_or_accumulate(operand);	break;
+			case Code::JUMP:				execute_jump(operand, isGo);			break;
+			case Code::JUMP_IF_FALSE:		execute_jump_if_false(operand, isGo);	break;
+			case Code::MAKE_WHILE:			execute_make_while();					break;
+			case Code::WHILE_END:			execute_while_end();					break;
+			case Code::UNPACK:				execute_unpack(operand);				break;
+			case Code::TOUNDEFINE:			execute_to_undefine(operand);			break;
+			case Code::NE:					execute_ne();							break;
+			case Code::AND:					execute_and();							break;
 			case Code::HALT:				execute_halt();							return;
 			default:
 				throw;
 			}
-			PC++;
+			if (isGo)
+				PC++;
 		}
 	}
 private:
@@ -60,32 +87,40 @@ private:
 	void execute_load_int(QVariant& operand) {
 		int value = operand.toInt();
 		auto obj = makeShared<IntObject>(value);
-		valueStack.push(obj);
+		pushValue(obj);
 	}
 	void execute_load_string(QVariant& operand) {
 		QString value = operand.toString();
 		auto obj = makeShared<StringObject>(value);
-		valueStack.push(obj);
+		pushValue(obj);
 	}
 	void execute_load_list() {
-		auto intObj = valueStack.pop();
+		auto intObj = popValue();
 		assert(intObj->getType() == MType::Int);
 		auto value = intObj->getValue().toInt();
 		QVector<pointer> listContainer(value);
 		for (int i = listContainer.size() - 1; i >= 0; i--) {
-			listContainer[i] = valueStack.pop();
+			listContainer[i] = popValue();
 		}
 		auto obj = makeShared<ListObject>(std::move(listContainer));
-		valueStack.push(obj);
+		pushValue(obj);
+	}
+	void execute_load_none() {
+		pushValue(makeShared<NoneObject>());
 	}
 	void execute_load_name(QVariant& operand) {
 		QString name = operand.toString();
 		auto obj = envir->getObject(name);
-		valueStack.push(obj);
+		pushValue(obj);
+	}
+	void execute_load_attr(QVariant& operand) {
+		QString name = operand.toString();
+		auto obj = popValue()->__getattribute__(name);
+		pushValue(obj);
 	}
 	void execute_store_var(QVariant& operand) {
 		QString name = operand.toString();
-		auto obj = valueStack.pop();
+		auto obj = popValue();
 		envir->assignHere(name, obj);
 	}
 	void execute_init_or_accumulate(QVariant& operand) {
@@ -93,53 +128,124 @@ private:
 		auto ret = envir->find(name);
 		if (ret) {
 			auto obj = envir->getObject(name);
-			obj->__iadd__(valueStack.pop());
+			obj->__iadd__(popValue());
 		}
 		else {
 			envir->assignHere(name, valueStack.pop());
 		}
 	}
+	void execute_jump(QVariant& operand, bool& isGo) {
+		PC = operand.toInt();
+		isGo = false;
+	}
+	void execute_jump_if_false(QVariant& operand, bool& isGo) {
+		auto isJump = !popValue()->getValue().toBool(); // 如果是假那么跳转，所以有!
+		if (isJump) {
+			isGo = false;
+			PC = operand.toInt();
+		}
+		// 如果不跳转就啥也不做
+	}
+	void execute_make_while() {
+		auto endPC = popValue()->getValue().toInt();
+		auto beginPC = popValue()->getValue().toInt();
+		auto whileFrame = makeShared<FrameObject>(FrameObject::FrameType::WHILE);
+		whileFrame->setBeginAndEndPC(beginPC, endPC);
+		pushFrame(whileFrame);
+	}
+	void execute_while_end() {
+		auto frame = popFrame();
+		assert(frame->getFrameType() == FrameObject::FrameType::WHILE);
+	}
+	void execute_unpack(QVariant& operand) {
+		auto value = popValue();
+		if (value->getType() != MType::List)
+			throw std::runtime_error("This is a non-expandable object"); // 程序能死在这里就好
+		auto obj = (ListObject*)(value.get());
+		if (operand.toInt() != obj->getData().size())
+			throw std::runtime_error("Mismatch in the number of items expanded");
+		for (const auto& o : obj->getData()) {
+			pushValue(o);
+		}
+	}
+	void execute_to_undefine(QVariant& operand) {
+		envir->deleteVar(operand.toString());
+	}
+	void execute_ne() {
+		auto right = popValue();
+		auto left = popValue();
+		auto result = left->__ne__(right);
+		pushValue(result);
+	}
+	void execute_and() {
+		auto right = popValue();
+		auto left = popValue();
+		auto result = left->__and__(right);
+		pushValue(result);
+	}
 	void execute_create_loss() {
-		auto lossNameObj = valueStack.pop();
-		auto outputnameObj = valueStack.pop();
+		auto lossNameObj = popValue();
+		auto outputnameObj = popValue();
 		auto lname = lossNameObj->getValue().toString();
 		auto oname = outputnameObj->getValue().toString();
 		auto obj = makeShared<LossFunctionObject>(lname, oname);
-		valueStack.push(obj);
+		pushValue(obj);
 	}
 	void execute_create_op(QVariant& operand) {
 		auto configData = operand.value<StringIntHash>();
-		auto stringObj = valueStack.pop();
+		auto stringObj = popValue();
 		assert(stringObj->getType() == MType::String);
 		auto operatorName = stringObj->getValue().toString();
 		auto obj = makeShared<OperatorObject>(operatorName, std::move(configData));
-		valueStack.push(obj);
+		pushValue(obj);
+	}
+	void execute_create_optimizer() {
+		auto optimizerName = popValue();
+		auto obj = makeShared<OptimizerObject>(optimizerName->getValue().toString());
+		pushValue(obj);
 	}
 	void execute_forward(QVariant& operand) {
-		auto opObj = valueStack.pop();
-		auto paramlist = valueStack.pop();
+		auto opObj = popValue();
+		auto paramlist = popValue();
 		auto result = opObj->__forward__(paramlist);
 		assert(result->getType() == MType::List);
 		auto& elements = ((ListObject*)(result.get()))->getData();
 		for (auto ele : elements) {
-			valueStack.push(ele);
+			pushValue(ele);
 		}
 	}
+	void execute_update() {
+		auto optimzerObj = popValue();
+
+	}
 	void execute_backward(QVariant& operand) {
-		auto opObj = valueStack.pop();
-		auto paramlist = valueStack.pop();
+		auto opObj = popValue();
+		auto paramlist = popValue();
 		auto result = opObj->__backward__(paramlist);
 		assert(result->getType() == MType::List);
 		auto& elements = ((ListObject*)(result.get()))->getData();
 		for (auto ele : elements) {
-			valueStack.push(ele);
+			pushValue(ele);
 		}
 	}
 	void execute_halt() {
 		PC = 0;
 	}
+public:
+	void clear() {
+		PC = 0;
+		codes.clear();
+		valueStack.clear();
+		envir->clear(); // 以后记得改
+	}
+private:
+	pointer popValue() { return valueStack.pop(); }
+	void pushValue(pointer obj) { valueStack.push(obj); }
+	QSharedPointer<FrameObject> popFrame() { return frameStack.pop(); }
+	void pushFrame(QSharedPointer<FrameObject> frame) { frameStack.push(frame); }
 private:
 	QVector<Instruction> codes;
 	QStack<pointer> valueStack;
 	QSharedPointer<Environment> envir;
+	QStack<QSharedPointer<FrameObject>> frameStack;
 };
