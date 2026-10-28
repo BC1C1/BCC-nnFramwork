@@ -144,6 +144,7 @@ public:
 	pointer getParams();
 	virtual pointer __forward__(pointer list) override;
 	virtual pointer __backward__(pointer list) override;
+	QSharedPointer<Operator> getData() { return op; }
 private:
 	pointer forward(pointer list);
 	pointer backward(pointer list);
@@ -168,6 +169,7 @@ class OptimizerObject : public MObject
 public:
 	OptimizerObject(const QString& optimizerName);
 	virtual void __update__() override;
+	void addLayer(pointer op);
 private:
 	QSharedPointer<OptimizerBase> optimizer;
 };

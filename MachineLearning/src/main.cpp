@@ -204,13 +204,11 @@ int main() {
     Parser p;
     QHash<QString, QString> lossconfig;
     lossconfig["y"] = "MSE";
-    p.setData(buildMLPNet(), "Adam", lossconfig);
-    auto astlist = p.parse();
-    printJson(astlist.define->toJson());
-    printJson(astlist.forward->toJson());
-    printJson(astlist.backward->toJson());
+    p.setData(buildMLPNet(), "Adam", lossconfig, 5);
+    auto ast = p.parse();
+    printJson(ast->toJson(), true);
     Compiler c;
-    c.setAST(astlist);
+    c.setAST(ast);
     auto cache = c.compileAST();
     for (const auto& code : cache) {
         std::cout << code.toString().toStdString() << std::endl;

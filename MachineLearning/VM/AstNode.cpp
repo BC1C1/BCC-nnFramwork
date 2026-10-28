@@ -4,12 +4,14 @@ QString BinaryOpToQString(BinaryOp binaryOp)
 {
 	switch (binaryOp)
 	{
-	case BinaryOp::LT:		return QStringLiteral("LT"); 
-	case BinaryOp::LE:		return QStringLiteral("LE");
-	case BinaryOp::EQ:		return QStringLiteral("EQ");
-	case BinaryOp::GE:		return QStringLiteral("GE");
-	case BinaryOp::GT:		return QStringLiteral("GT");
+	//case BinaryOp::LT:		return QStringLiteral("LT"); 
+	//case BinaryOp::LE:		return QStringLiteral("LE");
+	//case BinaryOp::EQ:		return QStringLiteral("EQ");
+	//case BinaryOp::GE:		return QStringLiteral("GE");
+	//case BinaryOp::GT:		return QStringLiteral("GT");
 	case BinaryOp::NE:		return QStringLiteral("NE");
+	case BinaryOp::AND:		return QStringLiteral("AND");
+	case BinaryOp::ADD:		return QStringLiteral("ADD");
 	}
 	return QStringLiteral("UNKNOWN");
 }
@@ -136,8 +138,8 @@ QJsonObject LossFunctionCallANode::toJson() const
 	return ret;
 }
 
-OptimizerDefineANode::OptimizerDefineANode(const QString& optimizerName)
-	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName)
+OptimizerDefineANode::OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames)
+	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName), operatorNames(operatorNames)
 {
 }
 
@@ -146,6 +148,11 @@ QJsonObject OptimizerDefineANode::toJson() const
 	QJsonObject ret;
 	ret["type"] = "OptimizerDefine";
 	ret["optimizerName"] = optimizerName;
+	QJsonArray arr;
+	for (const auto& name : operatorNames) {
+		arr.append(name);
+	}
+	ret["operatorList"] = arr;
 	return ret;
 }
 
@@ -241,5 +248,41 @@ QJsonObject ToUndefineANode::toJson() const
 	QJsonObject ret;
 	ret["type"] = "ToUndefine";
 	ret["varName"] = varName;
+	return ret;
+}
+
+WhileANode::WhileANode(APointer condition, APointer block) 
+	: ANode(ANodeType::While), condition(condition), block(block)
+{
+}
+
+QJsonObject WhileANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "While";
+	ret["condition"] = condition->toJson();
+	ret["block"] = block->toJson();
+	return ret;
+}
+
+ForANode::ForANode(APointer init, APointer whileNode) 
+	: ANode(ANodeType::For), init(init), whileNode(whileNode)
+{
+}
+
+QJsonObject ForANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "for";
+	ret["init"] = init->toJson();
+	ret["while"] = whileNode->toJson();
+	return ret;
+}
+
+QJsonObject IntANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Int";
+	ret["value"] = value;
 	return ret;
 }

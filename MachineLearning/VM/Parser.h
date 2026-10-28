@@ -12,12 +12,12 @@ class Parser
 public:
 	using APointer = QSharedPointer<ANode>;
 public:
-	Parser() {}
+	Parser() : epochs(1) {}
 	void setData(
 		const QPair<Graph, QHash<QString, GPointer>>& data,
 		const QString& optName,
-		const QHash<QString, QString>& lossConfig);
-	AstList parse();
+		const QHash<QString, QString>& lossConfig, size_t epochs);
+	APointer parse();
 
 	void parseForwardAndBackward(AstList& astlist);
 
@@ -30,12 +30,14 @@ private:
 	APointer parseOptimizerDefine();
 
 	APointer makeInnerLoop(AstList& astlist, bool isTrain = true);
+	APointer makeOuterLoop(AstList& astlist, bool isTrain = true);
 
 private:
 	Graph graph;
 	QHash<QString, GPointer> ops;
 	QHash<QString, QString> lossConfig;
 	QString optimizerName;
+	size_t epochs;
 };
 
 

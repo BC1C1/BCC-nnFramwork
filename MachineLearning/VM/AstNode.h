@@ -11,7 +11,7 @@ Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine
+	ToUndefine, While, For, Int
 };
 
 enum class BinaryOp;
@@ -19,7 +19,7 @@ QString BinaryOpToQString(BinaryOp op);
 
 enum class BinaryOp {
 	//LT, LE, EQ, GE, GT, 
-	NE, AND
+	NE, AND, ADD
 };
 
 class ANode {
@@ -69,6 +69,22 @@ public:
 	APointer update;
 };
 
+class WhileANode : public ANode {
+public:
+	WhileANode(APointer condition, APointer block);
+	virtual QJsonObject toJson() const override;
+	APointer condition;
+	APointer block;
+};
+
+class ForANode : public ANode {
+public:
+	ForANode(APointer init, APointer whileNode);
+	virtual QJsonObject toJson() const override;
+	APointer init;		// block
+	APointer whileNode;	// statement
+};
+
 class Binary : public ANode {
 public:
 	Binary(BinaryOp op, APointer left, APointer right);
@@ -99,6 +115,14 @@ class NoneANode : public ANode
 public:
 	NoneANode() : ANode(ANodeType::None) {}
 	virtual QJsonObject toJson() const override;
+};
+
+class IntANode : public ANode
+{
+public:
+	IntANode(int value) : ANode(ANodeType::Int), value(value) {}
+	virtual QJsonObject toJson() const override;
+	int value;
 };
 
 class OperatorCallANode : public ANode
@@ -149,9 +173,10 @@ public:
 class OptimizerDefineANode : public ANode
 {
 public:
-	OptimizerDefineANode(const QString& optimizerName);
+	OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames);
 	virtual QJsonObject toJson() const override;
 	QString optimizerName;
+	QStringList operatorNames;
 };
 
 class OptimizerCallANode : public ANode

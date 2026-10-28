@@ -251,6 +251,13 @@ void OptimizerObject::__update__()
 	optimizer->step();
 }
 
+void OptimizerObject::addLayer(pointer op)
+{
+	assert(op->getType() == MType::Operator);
+	auto opobj = (OperatorObject*)(op.get());
+	optimizer->addLayer(opobj->getData());
+}
+
 DatasetObject::DatasetObject(size_t validsize, size_t batchsize, Matrix input, Matrix real)
 	: MObject(MType::Dataset), input(input), real(real), validsize(validsize), batchsize(batchsize),
 	randomlist(nullptr), batchptr(validsize)

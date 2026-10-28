@@ -23,7 +23,14 @@
 class Model
 {
 public:
-	Model() : batchsize(16), isBuilded(false) {}
+	struct DatasetBinding {
+		QString inputName;
+		QString outputName;
+		Matrix inputdata;
+		Matrix outputdata;
+	};
+public:
+	Model() : batchsize(16), isBuilded(false), epochs(5) {}
 	void setOptimizer(const QString& optimizerName) { this->optimizerName = optimizerName; }
 	void setBatchsize(size_t newSize) { batchsize = newSize; }
 
@@ -56,6 +63,9 @@ public:
 	}
 	void setLossFunction(const QString& lossName) {
 		defaultLoss = lossName;
+	}
+	void setTrainTimes(size_t epochs) {
+		this->epochs = epochs;
 	}
 	void addLinear(const QString& name, size_t I, size_t O) {
 		auto obj = makeShared<LinearOperatorNode>(I, O);
@@ -120,12 +130,11 @@ private:
 	void build() {
 		// 建图
 		buildGraph();
-		forward();
 		// 校验(数据名称绑定, 损失函数绑定, 缺失的用defaultLoss补充, 没有默认值就报错)
 		validCheck();
 		fillDefaultLossWithCheck();
 		// 初始化Core
-		core.setData({ graph, layers }, optimizerName, lossConfig, dataSet);
+		core.setData({ graph, layers }, optimizerName, lossConfig, dataSet, epochs);
 		// 编译
 		core.compile();
 	}
@@ -180,5 +189,36 @@ private:
 	QHash<QString, Matrix> dataSet;
 	size_t batchsize;
 	bool isBuilded;
+	size_t epochs;
+
 };
+/*
+// 使用者代码示例
+class MyModel : public Model
+{
+public:
+	MyModel() {
+		addLinear("123", 1, 2);
+	}
+	virtual void forward() override {
+		auto x = makeInput("x");
+		auto y = getLayer("123")->forward(x);
+		addOutput(y, "y");
+	}
+};
+
+int main() {
+	DataReader reader;
+	Matrix x_data = reader.readInput();
+	Matrix y_data = reader.readLabel();
+	MyModel model;
+	model.bindInput("x", x_data);
+	model.bindOutputTarget("y", y_data);
+	model.setLossFunction("MSE");
+	model.setOptimizer("Adam");
+
+	model.train();
+
+}
+*/
 

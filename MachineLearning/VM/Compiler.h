@@ -52,12 +52,10 @@ public:
 	using APointer = ANode::APointer;
 public:
 	Compiler() {}
-	void setAST(const AstList& astlist) { this->astlist = astlist; }
+	void setAST(APointer ast) { this->ast = ast; }
 	QVector<Instruction> compileAST() 
 	{
-		compileDefines(astlist.define);
-		compileBlock(astlist.forward, true);
-		compileBlock(astlist.backward, false);
+		compileBlock(ast, true); //第二个参数无所谓
 		cache.push_back({ Code::HALT });
 		return cache;
 	}
@@ -92,7 +90,7 @@ private:
 			else if (s->type == ANodeType::OptimizerDefine) {
 				auto optimizerDefine = (OptimizerDefineANode*)(s.get());
 				cache.push_back({ Code::LOAD_STRING, optimizerDefine->optimizerName });
-				cache.push_back({ Code::CREATE_OPTIMIZER });
+				cache.push_back({ Code::CREATE_OPTIMIZER, optimizerDefine->operatorNames });
 				cache.push_back({ Code::STORE_VAR, optimizerDefine->optimizerName });
 				// 撞名以后再说
 			}
@@ -132,6 +130,32 @@ private:
 				auto var = (VariableANode*)(vars[i].get());
 				cache.push_back({ Code::INITORACCUMULATE, var->name });
 			}
+			break;
+		}
+		case ANodeType::While: {
+			auto obj = (WhileANode*)(statement.get());
+			auto beginIndex = cache.size();
+			cache.push_back({ Code::LOAD_INT });
+			auto endIndex = cache.size();
+			cache.push_back({ Code::LOAD_INT });
+			cache.push_back({ Code::MAKE_WHILE });
+			auto loopBegin = cache.size();
+			cache[beginIndex].operand = loopBegin;
+			compileExpression(obj->condition, isForward);
+			auto conditionIndex = cache.size();	
+			cache.push_back({ Code::JUMP_IF_FALSE });
+			compileBlock(obj->block, isForward); 
+			cache.push_back({ Code::JUMP, loopBegin });
+			auto loopEnd = cache.size();
+			cache[endIndex].operand = loopEnd;
+			cache[conditionIndex].operand = loopEnd;
+			cache.push_back({ Code::WHILE_END });
+			break;
+		}
+		case ANodeType::For: {
+			auto obj = (ForANode*)(statement.get());
+			compileBlock(obj->init, isForward);
+			compileStatement(obj->whileNode, isForward);
 			break;
 		}
 		case ANodeType::TrainWhileANode: {
@@ -174,6 +198,12 @@ private:
 			break;
 		}
 		case ANodeType::OperatorDefine: {
+			break;
+		}
+		case ANodeType::LossDefine: {
+			break;
+		}
+		case ANodeType::OptimizerDefine: {
 			break;
 		}
 		default: {
@@ -265,6 +295,11 @@ private:
 			cache.push_back({ Code::LOAD_NONE });
 			break;
 		}
+		case ANodeType::Int: {
+			auto obj = (IntANode*)(expr.get());
+			cache.push_back({ Code::LOAD_INT, obj->value });
+			break;
+		}
 		case ANodeType::OperatorDefine: {
 			break;
 		}
@@ -275,7 +310,7 @@ private:
 		}
 	}
 private:
-	AstList astlist;
+	APointer ast;
 	QVector<Instruction> cache;
 };
 

@@ -59,7 +59,7 @@ public:
 			case Code::STORE_VAR:			execute_store_var(operand);				break;
 			case Code::CREATE_OP:			execute_create_op(operand);				break;
 			case Code::CREATE_LOSS:			execute_create_loss();					break;
-			case Code::CREATE_OPTIMIZER:	execute_create_optimizer();				break;
+			case Code::CREATE_OPTIMIZER:	execute_create_optimizer(operand);		break;
 			case Code::FORWARD:				execute_forward(operand);				break;
 			case Code::BACKWARD:			execute_backward(operand);				break;
 			case Code::UPDATE:				execute_update();						break;
@@ -199,9 +199,13 @@ private:
 		auto obj = makeShared<OperatorObject>(operatorName, std::move(configData));
 		pushValue(obj);
 	}
-	void execute_create_optimizer() {
+	void execute_create_optimizer(QVariant& operand) {
 		auto optimizerName = popValue();
 		auto obj = makeShared<OptimizerObject>(optimizerName->getValue().toString());
+		for (const auto& name : operand.toStringList()) {
+			auto op = envir->getObject(name);
+			obj->addLayer(op);
+		}
 		pushValue(obj);
 	}
 	void execute_forward(QVariant& operand) {
@@ -216,7 +220,7 @@ private:
 	}
 	void execute_update() {
 		auto optimzerObj = popValue();
-
+		optimzerObj->__update__();
 	}
 	void execute_backward(QVariant& operand) {
 		auto opObj = popValue();
