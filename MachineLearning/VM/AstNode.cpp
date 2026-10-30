@@ -18,7 +18,8 @@ QString BinaryOpToQString(BinaryOp binaryOp)
 
 ANode::ANode(ANodeType type) : type(type) {}
 
-BlockANode::BlockANode(QVector<APointer>&& statements) : ANode(ANodeType::Block), statements(statements) {}
+BlockANode::BlockANode(QVector<APointer>&& statements) : ANode(ANodeType::Block)
+	, statements(std::move(statements)) {}
 
 QJsonObject BlockANode::toJson() const
 {
@@ -74,7 +75,7 @@ QJsonObject OperatorCallANode::toJson() const
 }
 
 OperatorDefineANode::OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData)
-	: ANode(ANodeType::OperatorDefine), opName(opName), userName(userName), configData(configData)
+	: ANode(ANodeType::OperatorDefine), opName(opName), userName(userName), configData(std::move(configData))
 {
 }
 
@@ -139,7 +140,7 @@ QJsonObject LossFunctionCallANode::toJson() const
 }
 
 OptimizerDefineANode::OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames)
-	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName), operatorNames(operatorNames)
+	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName), operatorNames(std::move(operatorNames))
 {
 }
 
@@ -283,6 +284,28 @@ QJsonObject IntANode::toJson() const
 {
 	QJsonObject ret;
 	ret["type"] = "Int";
+	ret["value"] = value;
+	return ret;
+}
+
+IndexANode::IndexANode(APointer caller, APointer expression) 
+	: ANode(ANodeType::Index), caller(caller), expression(expression)
+{
+}
+
+QJsonObject IndexANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Index";
+	ret["caller"] = caller->toJson();
+	ret["index"] = expression->toJson();
+	return ret;
+}
+
+QJsonObject StringANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "String";
 	ret["value"] = value;
 	return ret;
 }

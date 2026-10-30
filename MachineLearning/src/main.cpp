@@ -2,6 +2,8 @@
 #include "Parser.h"
 #include "qjsondocument.h"
 #include "Compiler.h"
+#include "Model.h"
+#include "DataReader_CIFAR.h"
 //using namespace cfg;
 //using Clock = std::chrono::high_resolution_clock;
 //using Duration = std::chrono::duration<double, std::milli>; 
@@ -200,17 +202,121 @@ void printJson(const QJsonObject& obj, bool compact = false)
         compact ? QJsonDocument::Compact : QJsonDocument::Indented);
     std::cout << bytes.constData() << std::endl;
 }
-int main() {
-    Parser p;
-    QHash<QString, QString> lossconfig;
-    lossconfig["y"] = "MSE";
-    p.setData(buildMLPNet(), "Adam", lossconfig, 5);
-    auto ast = p.parse();
-    printJson(ast->toJson(), true);
-    Compiler c;
-    c.setAST(ast);
-    auto cache = c.compileAST();
-    for (const auto& code : cache) {
-        std::cout << code.toString().toStdString() << std::endl;
+//int main() {
+//    Parser p;
+//    QHash<QString, QString> lossconfig;
+//    lossconfig["y"] = "MSE";
+//    p.setData(buildMLPNet(), "Adam", lossconfig, 5, QStringList{"x", "y"});
+//    auto ast = p.parse();
+//    printJson(ast->toJson(), true);
+//    Compiler c;
+//    c.setAST(ast);
+//    auto cache = c.compileAST();
+//    for (const auto& code : cache) {
+//        std::cout << code.toString().toStdString() << std::endl;
+//    }
+//}
+
+//class MyModel : public Model
+//{
+//public:
+//    MyModel() {
+//        addLinear("123", 1, 2);
+//    }
+//    virtual void forward() override {
+//        auto x = makeInput("x");
+//        auto y = getLayer("123")->forward(x);
+//        addOutput(y, "y");
+//    }
+//};
+//
+//int main() {
+//    MyModel model;
+//    model.bindInput("x", Matrix());
+//    model.bindOutputTarget("y", Matrix());
+//    model.setLossFunction("MSE");
+//    model.setOptimizer("Adam");
+//
+//    model.train();
+//
+//}
+
+class CifarVGGModel : public Model
+{
+public:
+    CifarVGGModel() {
+        // 1. 第一层卷积块
+        addConv2D("conv1", 32, 32, 3, 32, 3, 1, 1); // H,W,In,Out,K,Stride,Pad
+        addReLU("relu1");
+        addMaxPool2D("pool1", 32, 32, 32, 2, 2, 0); // H,W,C,K,Stride,Pad
+
+        // 2. 第二层卷积块
+        addConv2D("conv2", 16, 16, 32, 64, 3, 1, 1);
+        addReLU("relu2");
+        addMaxPool2D("pool2", 16, 16, 64, 2, 2, 0);
+
+        // 3. 第三层卷积块
+        addConv2D("conv3", 8, 8, 64, 64, 3, 1, 1);
+        addReLU("relu3");
+        addMaxPool2D("pool3", 8, 8, 64, 2, 2, 0);
+
+        // 4. 全连接层
+        addLinear("fc1", 1024, 128);
+        addReLU("relu4");
+        addLinear("fc2", 128, 10);
+
+        // 设置默认参数
+        setOptimizer("Adam");
+        setLossFunction("CrossEntropy");
+        setBatchsize(64); // CIFAR-10 常用 batchsize
+        setTrainTimes(50); // 假设训练 50 个 epoch
     }
+
+    virtual void forward() override {
+        // 这里就是纯粹的数据流描述
+        auto x = makeInput("x");
+
+        // 卷积块 1
+        auto c1 = getLayer("conv1")->forward(x);
+        auto r1 = getLayer("relu1")->forward(c1);
+        auto p1 = getLayer("pool1")->forward(r1);
+
+        // 卷积块 2
+        auto c2 = getLayer("conv2")->forward(p1);
+        auto r2 = getLayer("relu2")->forward(c2);
+        auto p2 = getLayer("pool2")->forward(r2);
+
+        // 卷积块 3
+        auto c3 = getLayer("conv3")->forward(p2);
+        auto r3 = getLayer("relu3")->forward(c3);
+        auto p3 = getLayer("pool3")->forward(r3);
+
+        // 全连接层
+        auto f1 = getLayer("fc1")->forward(p3); 
+        auto r4 = getLayer("relu4")->forward(f1);
+        auto out = getLayer("fc2")->forward(r4);
+
+        addOutput(out, "y");
+    }
+};
+
+int main() {
+    DataReader_CIFAR reader;
+    reader.readTrain();
+    auto& input = reader.trainData;
+    auto& target = reader.trainLabel;
+
+    CifarVGGModel model;
+    model.bindInput("x", input);
+    model.bindOutputTarget("y", target);
+    model.setLossFunction("CrossEntropy");
+    model.setOptimizer("Adam");
+    model.train();
+
+    // rebind 没做
+    //reader.readTest();
+    //model.bindInput("x", reader.testData);
+    //model.bindOutputTarget("y", reader.testLabel);
+    //model.predict();
+    return 0;
 }

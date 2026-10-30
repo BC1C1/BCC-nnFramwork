@@ -23,14 +23,7 @@
 class Model
 {
 public:
-	struct DatasetBinding {
-		QString inputName;
-		QString outputName;
-		Matrix inputdata;
-		Matrix outputdata;
-	};
-public:
-	Model() : batchsize(16), isBuilded(false), epochs(5) {}
+	Model() : batchsize(16), isBuilded(false), epochs(5), ratio(0.2) {}
 	void setOptimizer(const QString& optimizerName) { this->optimizerName = optimizerName; }
 	void setBatchsize(size_t newSize) { batchsize = newSize; }
 
@@ -56,7 +49,7 @@ public:
 		dataSet[inputName] = inputData;
 	}
 	void bindOutputTarget(const QString& outputName, const Matrix& outputData) {
-		dataSet[outputName] = outputData;
+		dataSet[outputName + "_real"] = outputData;
 	}
 	void bindOutputLoss(const QString& outputName, const QString& lossName) {
 		lossConfig[outputName] = lossName;
@@ -66,6 +59,9 @@ public:
 	}
 	void setTrainTimes(size_t epochs) {
 		this->epochs = epochs;
+	}
+	void setValidRadio(double ratio) {
+		this->ratio = ratio;
 	}
 	void addLinear(const QString& name, size_t I, size_t O) {
 		auto obj = makeShared<LinearOperatorNode>(I, O);
@@ -118,14 +114,18 @@ public:
 		// 如果需要编译，build()
 		// 1.加载数据，调用解释器接口
 		// 2.选择训练，执行
+		build();
+		core.run();
     }
 	QPair<Graph, QHash<QString, GPointer>> getGraphData() {
 		return qMakePair<Graph, QHash<QString, GPointer>>(graph, layers);
 	}
 private:
 	void buildGraph() {
-		if (!isBuilded)
+		if (!isBuilded) {
 			forward();
+			isBuilded = true;
+		}
 	}
 	void build() {
 		// 建图
@@ -133,16 +133,23 @@ private:
 		// 校验(数据名称绑定, 损失函数绑定, 缺失的用defaultLoss补充, 没有默认值就报错)
 		validCheck();
 		fillDefaultLossWithCheck();
+		auto validsize = validRatioAndGetValidsize();
 		// 初始化Core
-		core.setData({ graph, layers }, optimizerName, lossConfig, dataSet, epochs);
+		core.setData({ graph, layers }, optimizerName, lossConfig, dataSet, epochs, dataSet.keys(), validsize, batchsize);
 		// 编译
 		core.compile();
+	}
+	size_t validRatioAndGetValidsize() {
+		if (ratio < 0 || ratio > 1)
+			throw std::runtime_error(QString("invalid radio: %1").arg(ratio).toStdString());
+		size_t N = dataSet.values()[0].rows();
+		return (size_t)(N * ratio);
 	}
 	void validCheck() {
 		// input和output内不能重复
 		QSet<QString> ports;
 		for (const auto& ou : graph.outputs) {
-			ports.insert(ou->getName());
+			ports.insert(ou->getName() + "_real");
 		}
 		for (const auto& in : graph.inputs) {
 			auto name = in->getName();
@@ -190,7 +197,7 @@ private:
 	size_t batchsize;
 	bool isBuilded;
 	size_t epochs;
-
+	double ratio;
 };
 /*
 // 使用者代码示例

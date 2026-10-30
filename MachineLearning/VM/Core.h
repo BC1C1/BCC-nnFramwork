@@ -4,15 +4,20 @@
 #include "Compiler.h"
 #include "Interpreter.h"
 
+#ifndef MODEL_DEBUG
+#define MODEL_DEBUG
+#endif
+
 class Core
 {
 public:
 	Core() :isCompile(false) {}
 	void setData(const QPair<Graph, QHash<QString, GPointer>>& data,
 		const QString& optName, const QHash<QString, QString>& lossConfig,
-		const QHash<QString, Matrix> dataSet, size_t epochs) {
-		parser.setData(data, optName, lossConfig, epochs);
-		this->dataSet = dataSet;
+		const QHash<QString, Matrix> dataSet, size_t epochs, const QStringList& portNameList,
+		size_t validsize, size_t batchsize) {
+		parser.setData(data, optName, lossConfig, epochs, portNameList);
+		interpreter.setDataSet(dataSet, validsize, batchsize);
 	}
 	void compile() {
 		clearAll();
@@ -20,6 +25,12 @@ public:
 		compiler.setAST(ast);
 		compiler.compileAST();
 		isCompile = true;
+#ifdef MODEL_DEBUG
+		ast->print();
+		for (const auto& code : compiler.getCodes()) {
+			std::cout << code.toString().toStdString() << std::endl;
+		}
+#endif
 	}
 	void clearAll() {
 		compiler.clear();
@@ -31,13 +42,9 @@ public:
 		interpreter.setCode(compiler.getCodes());
 		interpreter.run();
 	}
-	void setGlobalData(size_t epochs) {
-
-	}
 private:
 	Parser parser;
 	Compiler compiler;
 	Interpreter interpreter;
-	QHash<QString, Matrix> dataSet;
 	bool isCompile;
 };

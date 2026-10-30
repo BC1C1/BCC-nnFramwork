@@ -16,7 +16,7 @@ public:
 	void setData(
 		const QPair<Graph, QHash<QString, GPointer>>& data,
 		const QString& optName,
-		const QHash<QString, QString>& lossConfig, size_t epochs);
+		const QHash<QString, QString>& lossConfig, size_t epochs, const QStringList& portNameList);
 	APointer parse();
 
 	void parseForwardAndBackward(AstList& astlist);
@@ -38,6 +38,7 @@ private:
 	QHash<QString, QString> lossConfig;
 	QString optimizerName;
 	size_t epochs;
+	QStringList portNameList;
 };
 
 

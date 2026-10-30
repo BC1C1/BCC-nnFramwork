@@ -9,6 +9,7 @@ QString CodeToQString(Code code)
 	case Code::LOAD_LIST:		return QStringLiteral("LOAD_LIST");
 	case Code::LOAD_NONE:		return QStringLiteral("LOAD_NONE");
 	case Code::LOAD_NAME:		return QStringLiteral("LOAD_NAME");
+	case Code::LOAD_INDEX:		return QStringLiteral("LOAD_INDEX");
 	case Code::STORE_VAR:		return QStringLiteral("STORE_VAR");
 	case Code::CREATE_OP:		return QStringLiteral("CREATE_OP");
 	case Code::FORWARD:			return QStringLiteral("FORWARD");

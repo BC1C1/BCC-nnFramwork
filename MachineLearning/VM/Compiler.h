@@ -9,6 +9,7 @@ enum class Code {
 	LOAD_NONE,			// [] -> [None]
 	LOAD_NAME,			// [] -> [object from environment]
 	LOAD_ATTR,			// [obj] -> [attribute_of_obj]
+	LOAD_INDEX,			// [expression, caller] -> [obj]
 	STORE_VAR,			// [obj] -> []
 	CREATE_OP,			// [stringObject] -> [operatorObject]
 	FORWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
@@ -55,6 +56,7 @@ public:
 	void setAST(APointer ast) { this->ast = ast; }
 	QVector<Instruction> compileAST() 
 	{
+		compileDefines(ast);
 		compileBlock(ast, true); //第二个参数无所谓
 		cache.push_back({ Code::HALT });
 		return cache;
@@ -160,29 +162,24 @@ private:
 		}
 		case ANodeType::TrainWhileANode: {
 			auto obj = (TrainWhileANode*)(statement.get());
-			auto beginIndex = cache.size(); // 指向下一条指令
+			auto beginIndex = cache.size(); 
 			cache.push_back({ Code::LOAD_INT }); 
-			auto endIndex = cache.size(); // 指向下面这个指令
+			auto endIndex = cache.size();
 			cache.push_back({ Code::LOAD_INT });
 			cache.push_back({ Code::MAKE_WHILE });
-			// 这个位置是条件前，continue和自动跳转的位置都是这里，在注释这一行，它是cache.size()
-			// 那么填充
 			auto loopBegin = cache.size();
 			cache[beginIndex].operand = loopBegin;
 			compileExpression(obj->condition, isForward);
-			// 条件执行完留下一个bool，插入jumpiffalse
-			auto conditionIndex = cache.size();	// 指向下面这个指令
+			auto conditionIndex = cache.size();
 			cache.push_back({ Code::JUMP_IF_FALSE });	// 等待回填，和break需要的位置一样
 			compileBlock(obj->loadDataAndClear, true); // 第二个参数无所谓
 			compileBlock(obj->forward, true);
 			compileBlock(obj->backward, false);
 			compileBlock(obj->update, false); // 也无所谓，不过true、true、false、false很整齐
 			cache.push_back({ Code::JUMP, loopBegin }); 
-			// 这个位置（cache.size()）是循环块的终点
 			auto loopEnd = cache.size();
 			cache[endIndex].operand = loopEnd;
 			cache[conditionIndex].operand = loopEnd;
-			// 需要WHILE_END吗？嗯，Interpreter需要知道什么时候把帧弹出，所以是有必要的
 			cache.push_back({ Code::WHILE_END });
 			break;
 		}
@@ -252,6 +249,13 @@ private:
 			cache.push_back({ Code::LOAD_ATTR, obj->attributeName });
 			break;
 		}
+		case ANodeType::Index: {
+			auto obj = (IndexANode*)(expr.get());
+			compileExpression(obj->expression, isForward);
+			compileExpression(obj->caller, isForward);
+			cache.push_back({ Code::LOAD_INDEX });
+			break;
+		}
 		case ANodeType::Binary: {
 			auto obj = (Binary*)(expr.get());
 			auto opType = obj->op;
@@ -259,16 +263,6 @@ private:
 			compileExpression(obj->right, isForward);
 			switch (opType)
 			{
-			//case BinaryOp::LT:
-			//	break;
-			//case BinaryOp::LE:
-			//	break;
-			//case BinaryOp::EQ:
-			//	break;
-			//case BinaryOp::GE:
-			//	break;
-			//case BinaryOp::GT:
-			//	break;
 			case BinaryOp::NE: {
 				cache.push_back({ Code::NE });
 				break;
@@ -277,8 +271,13 @@ private:
 				cache.push_back({ Code::AND });
 				break;
 			}
-			default:
+			case BinaryOp::ADD: {
+				cache.push_back({ Code::ADD });
 				break;
+			}
+			default: {
+				throw std::runtime_error("unknown binary operator");
+			}
 			}
 			break;
 		}
@@ -300,7 +299,9 @@ private:
 			cache.push_back({ Code::LOAD_INT, obj->value });
 			break;
 		}
-		case ANodeType::OperatorDefine: {
+		case ANodeType::String: {
+			auto obj = (StringANode*)(expr.get());
+			cache.push_back({ Code::LOAD_STRING, obj->value });
 			break;
 		}
 		default: {

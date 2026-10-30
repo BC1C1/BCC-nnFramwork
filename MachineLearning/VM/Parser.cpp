@@ -2,12 +2,14 @@
 
 using APointer = ANode::APointer;
 void Parser::setData(const QPair<Graph, QHash<QString, GPointer>>& data,
-	const QString& optName, const QHash<QString, QString>& lossConfig, size_t epochs) {
+	const QString& optName, const QHash<QString, QString>& lossConfig, size_t epochs,
+	const QStringList& portNameList) {
 	graph = data.first;
 	ops = data.second;
 	this->lossConfig = lossConfig;
 	this->optimizerName = optName;
 	this->epochs = epochs;
+	this->portNameList = portNameList;
 }
 
 APointer Parser::parse() {
@@ -212,13 +214,65 @@ APointer Parser::parseOptimizerDefine()
 APointer Parser::makeInnerLoop(AstList& astlist, bool isTrain)
 {
 	// 先忽略isTrain
-	// while list != None:
-	//  clear()
-	//	batch_input, batch_real = list
-	//	forward()
-	//	backward()
-	//	update()
-	//	list = dataset.next_batch
+	// i = 0
+	// while (i != epochs):
+	//  batch_dict = dataset.next_batch
+	//  while batch_dict != None:			// begin
+	//   clear()						// p1 begin
+	//   x = batch_dict["x"]
+	//   y_real = batch_dict["y_real"]		
+	//   ...								// p2 end
+	//   forward()
+	//   backward()
+	//   update()
+	//   batch_dict = dataset.next_batch	// end
+	//  dataset.reset_batch
+	//  i += 1
+	// 本函数做begin行到end行
+
+	// 清理+赋值
+	QVector<APointer> phase1list;
+	QSet<QString> varNames;
+	for (const auto& p : ops.values()) {
+		for (const auto& varNode : p->getInputs()) {
+			varNames.insert(varNode.toStrongRef()->getName());
+		}
+		for (const auto& varNode : p->getNexts()) {
+			varNames.insert(varNode->getName());
+		}
+	}
+	for (const QString& needToClear : varNames) {
+		phase1list.append(makeShared<ToUndefineANode>(needToClear + "_grad"));
+	}
+	for (const auto& name : portNameList) {
+		auto nameNode = makeShared<VariableANode>(name);
+		auto nameNodelist = makeShared<ListANode>(QVector<APointer>{ nameNode });
+		auto dataset = makeShared<VariableANode>("!batch_dict");
+		auto index = makeShared<StringANode>(name);
+		auto indexNode = makeShared<IndexANode>(dataset, index);
+		auto assign = makeShared<AssignmentANode>(nameNodelist, indexNode, false);
+		phase1list.append(assign);
+	}
+	auto phase1 = makeShared<BlockANode>(std::move(phase1list));
+
+	// 更新+batch_dict = dataset.next_batch
+	auto batch_dict = makeShared<VariableANode>("!batch_dict");
+	auto assignlist = makeShared<ListANode>(QVector<APointer>{ batch_dict });
+	auto dataset = makeShared<VariableANode>("!dataset");
+	auto attr = makeShared<AttributeANode>(dataset, "next_batch");
+	auto assign = makeShared<AssignmentANode>(assignlist, attr, false);
+	auto update = makeShared<OptimizerCallANode>(optimizerName);
+	QVector<APointer> phase2list{ update, assign };
+	auto phase2 = makeShared<BlockANode>(std::move(phase2list));
+
+	// condition
+	auto next_batch = makeShared<VariableANode>("!batch_dict");
+	auto none = makeShared<NoneANode>();
+	auto binary = makeShared<Binary>(BinaryOp::NE, next_batch, none);
+
+	return makeShared<TrainWhileANode>(binary, phase1, astlist.forward, astlist.backward, phase2);
+/*
+
 	// outputName set, 实际上lossConfig的键更好，当然可以是graph.output，后者更清晰
 	auto& outputSet = graph.outputs;
 	QVector<QString> outputNames;
@@ -278,6 +332,7 @@ APointer Parser::makeInnerLoop(AstList& astlist, bool isTrain)
 	auto phase4 = makeShared<BlockANode>(std::move(block2list));
 
 	return makeShared<TrainWhileANode>(condition, phase1, astlist.forward, astlist.backward, phase4);
+	*/
 }
 
 APointer Parser::makeOuterLoop(AstList& astlist, bool isTrain)
@@ -285,12 +340,15 @@ APointer Parser::makeOuterLoop(AstList& astlist, bool isTrain)
 	// 先忽略isTrain
 	// 只是一个for循环，内部两组语句：赋值和内层while语句
 	// 初始化一个变量
+	auto epochleftlist = makeShared<ListANode>(QVector<APointer>{makeShared<VariableANode>("!epochs")});
+	auto epochrightvalue = makeShared<IntANode>(epochs);
+	auto epochassign = makeShared<AssignmentANode>(epochleftlist, epochrightvalue, false);
 	auto loopVar = makeShared<VariableANode>("!outerLoopVar");
 	QVector<APointer> leftl{ loopVar };
 	auto leftlist = makeShared<ListANode>(std::move(leftl));
 	auto valueObj = makeShared<IntANode>(0);
 	auto assign = makeShared<AssignmentANode>(leftlist, valueObj, false);
-	QVector<APointer> t{ assign };
+	QVector<APointer> t{ epochassign, assign };
 	auto init = makeShared<BlockANode>(std::move(t));
 	// condition
 	auto left = makeShared<VariableANode>("!outerLoopVar");
@@ -299,21 +357,20 @@ APointer Parser::makeOuterLoop(AstList& astlist, bool isTrain)
 
 	// body
 	QVector<APointer> statements;
-	QVector<QString> outputNames;
-	for (const auto& o : graph.outputs) {
-		auto obj = (VariableNode*)(o.get());
-		outputNames.append(obj->getName());
-	}
-	for (const auto& name : outputNames) {
-		auto left2 = makeShared<VariableANode>(name + "_list");
-		auto caller = makeShared<VariableANode>(name + "_dataset");
-		auto attr = makeShared<AttributeANode>(caller, "next_batch");
-		QVector<APointer> left2list{ left2 };
-		auto left2obj = makeShared<ListANode>(std::move(left2list));
-		auto assign2 = makeShared<AssignmentANode>(left2obj, attr);
-		statements.append(assign2);
-	}
+	auto batch_dict = makeShared<VariableANode>("!batch_dict");
+	auto assignlist = makeShared<ListANode>(QVector<APointer>{ batch_dict });
+	auto dataset = makeShared<VariableANode>("!dataset");
+	auto attr = makeShared<AttributeANode>(dataset, "next_batch");
+	auto assign1 = makeShared<AssignmentANode>(assignlist, attr, false);
+	statements.append(assign1);
 	statements.append(makeInnerLoop(astlist, isTrain));
+	// dataset.reset_batch
+	auto dataset_r = makeShared<VariableANode>("!dataset");
+	auto attr1 = makeShared<AttributeANode>(dataset, "reset_batch");
+	auto nomeansvarlist = makeShared<ListANode>(QVector<APointer>{makeShared<VariableANode>("!!!")});
+	auto nomeansAssign = makeShared<AssignmentANode>(nomeansvarlist, attr1, false);
+	statements.append(nomeansAssign);
+	// i = i + 1
 	auto left2 = makeShared<VariableANode>("!outerLoopVar");
 	auto right2 = makeShared<IntANode>(1);
 	auto add = makeShared<Binary>(BinaryOp::ADD, left2, right2);
@@ -322,6 +379,7 @@ APointer Parser::makeOuterLoop(AstList& astlist, bool isTrain)
 	auto alistobj = makeShared<ListANode>(std::move(alist));
 	auto addassign = makeShared<AssignmentANode>(alistobj, add, false);
 	statements.append(addassign);
+
 	auto body = makeShared<BlockANode>(std::move(statements));
 	auto whileNode = makeShared<WhileANode>(condition, body);
 	return makeShared<ForANode>(init, whileNode);

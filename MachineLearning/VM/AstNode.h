@@ -6,12 +6,14 @@
 #include "qhash.h"
 #include "qjsonobject.h"
 #include "qjsonarray.h"
+#include "iostream"
+#include "qjsondocument.h"
 using StringIntHash = QHash<QString, int>;
 Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine, While, For, Int
+	ToUndefine, While, For, Int, Index, String
 };
 
 enum class BinaryOp;
@@ -29,6 +31,12 @@ public:
 	virtual ~ANode() = default;
 	virtual QJsonObject toJson() const = 0;
 	ANodeType type;
+	virtual void print(bool compact = true) const {
+		QJsonDocument doc(toJson());
+		QByteArray bytes = doc.toJson(
+			compact ? QJsonDocument::Compact : QJsonDocument::Indented);
+		std::cout << bytes.constData() << std::endl;
+	}
 };
 
 class BlockANode : public ANode {
@@ -102,6 +110,14 @@ public:
 	QString attributeName;
 };
 
+class IndexANode : public ANode {
+public:
+	IndexANode(APointer caller, APointer expression);
+	virtual QJsonObject toJson() const override;
+	APointer caller;
+	APointer expression;
+};
+
 class VariableANode : public ANode
 {
 public:
@@ -123,6 +139,14 @@ public:
 	IntANode(int value) : ANode(ANodeType::Int), value(value) {}
 	virtual QJsonObject toJson() const override;
 	int value;
+};
+
+class StringANode : public ANode
+{
+public:
+	StringANode(QString value) : ANode(ANodeType::String), value(value) {}
+	virtual QJsonObject toJson() const override;
+	QString value;
 };
 
 class OperatorCallANode : public ANode

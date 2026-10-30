@@ -35,13 +35,16 @@ public:
 	void setCode(const QVector<Instruction>& codes) {
 		this->codes = codes;
 	}
-	void setDataSet(const QString& setName, const Matrix& data) {
-		envir->assignHere(setName, makeShared<MatrixObject>(data));
-	}
-	void setDataSet(const QHash<QString, Matrix>& dataSet) {
+	void setDataSet(const QHash<QString, Matrix>& dataSet, size_t validsize, size_t batchsize) {
+		QHash<pointer, pointer> data;
 		for (auto iter = dataSet.begin(); iter != dataSet.end(); ++iter) {
-			setDataSet(iter.key(), iter.value());
-		}
+			auto stringobj = makeShared<StringObject>(iter.key());
+			auto matrixobj = makeShared<MatrixObject>(iter.value());
+			data[stringobj] = matrixobj;
+		} // 这里做，保持DictObject本身运行时对象的性质
+		auto dataobj = makeShared<DictObject>(std::move(data));
+		auto datasetobj = makeShared<DatasetObject>(validsize, batchsize, dataobj);
+		envir->assignHere("!dataset", datasetobj);
 	}
 	void run() {
 		while (true) {
@@ -56,6 +59,7 @@ public:
 			case Code::LOAD_NONE:			execute_load_none();					break;
 			case Code::LOAD_NAME:			execute_load_name(operand);				break;
 			case Code::LOAD_ATTR:			execute_load_attr(operand);				break;
+			case Code::LOAD_INDEX:			execute_load_index();					break;
 			case Code::STORE_VAR:			execute_store_var(operand);				break;
 			case Code::CREATE_OP:			execute_create_op(operand);				break;
 			case Code::CREATE_LOSS:			execute_create_loss();					break;
@@ -72,6 +76,7 @@ public:
 			case Code::TOUNDEFINE:			execute_to_undefine(operand);			break;
 			case Code::NE:					execute_ne();							break;
 			case Code::AND:					execute_and();							break;
+			case Code::ADD:					execute_add();							break;
 			case Code::HALT:				execute_halt();							return;
 			default:
 				throw;
@@ -116,6 +121,12 @@ private:
 	void execute_load_attr(QVariant& operand) {
 		QString name = operand.toString();
 		auto obj = popValue()->__getattribute__(name);
+		pushValue(obj);
+	}
+	void execute_load_index() {
+		auto caller = popValue();
+		auto expression = popValue();
+		auto obj = caller->__getitem__(expression);
 		pushValue(obj);
 	}
 	void execute_store_var(QVariant& operand) {
@@ -183,6 +194,12 @@ private:
 		auto result = left->__and__(right);
 		pushValue(result);
 	}
+	void execute_add() {
+		auto right = popValue();
+		auto left = popValue();
+		auto result = left->__add__(right);
+		pushValue(result);
+	}
 	void execute_create_loss() {
 		auto lossNameObj = popValue();
 		auto outputnameObj = popValue();
@@ -240,7 +257,7 @@ public:
 		PC = 0;
 		codes.clear();
 		valueStack.clear();
-		envir->clear(); // 以后记得改
+		frameStack.clear();
 	}
 private:
 	pointer popValue() { return valueStack.pop(); }

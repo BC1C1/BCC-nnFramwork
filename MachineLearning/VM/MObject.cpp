@@ -51,17 +51,17 @@ pointer OperatorObject::getParams() {
 	return makeShared<ListObject>(std::move(outerlist));
 }
 
-pointer OperatorObject::__forward__(pointer list)
+pointer OperatorObject::__forward__(const pointer& list)
 {
 	return forward(list);
 }
 
-pointer OperatorObject::__backward__(pointer list)
+pointer OperatorObject::__backward__(const pointer& list)
 {
 	return backward(list);
 }
 
-pointer OperatorObject::forward(pointer list) {
+pointer OperatorObject::forward(const pointer& list) {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
 	QVector<Matrix*> d;
@@ -76,7 +76,7 @@ pointer OperatorObject::forward(pointer list) {
 	return makeShared<ListObject>(std::move(rlist));
 }
 
-pointer OperatorObject::backward(pointer list)
+pointer OperatorObject::backward(const pointer& list)
 {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
@@ -158,7 +158,7 @@ void Environment::deleteVar(const QString& name)
 	// 没找到静默退出
 }
 
-pointer MatrixObject::__iadd__(pointer other) {
+pointer MatrixObject::__iadd__(const pointer& other) {
 	auto type = other->getType();
 	pointer result = nullptr;
 	switch (type)
@@ -210,7 +210,7 @@ LossFunctionObject::LossFunctionObject(const QString& lossName, const QString& o
 	}
 }
 
-pointer LossFunctionObject::__forward__(pointer list)
+pointer LossFunctionObject::__forward__(const pointer& list)
 {
 	assert(list->getType() == MType::List);
 	auto listobj = (ListObject*)(list.get());
@@ -228,7 +228,7 @@ pointer LossFunctionObject::__forward__(pointer list)
 	return makeShared<ListObject>(std::move(result));
 }
 
-pointer LossFunctionObject::__backward__(pointer list)
+pointer LossFunctionObject::__backward__(const pointer& list)
 {
 	assert(list->getType() == MType::List);
 	auto listobj = (ListObject*)(list.get());
@@ -258,16 +258,22 @@ void OptimizerObject::addLayer(pointer op)
 	optimizer->addLayer(opobj->getData());
 }
 
-DatasetObject::DatasetObject(size_t validsize, size_t batchsize, Matrix input, Matrix real)
-	: MObject(MType::Dataset), input(input), real(real), validsize(validsize), batchsize(batchsize),
+DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset)
+	: MObject(MType::Dataset), validsize(validsize), batchsize(batchsize),
 	randomlist(nullptr), batchptr(validsize)
 {
-	assert(input.rows() == real.rows()); // 这个校验上层做
+	assert(dataset->getType() == MType::Dict);
+	this->dataset = qSharedPointerCast<DictObject>(dataset);
+	assert(!this->dataset->isEmpty());
+	auto values = this->dataset->values();
+	assert(values[0]->getType() == MType::Matrix);
+	auto mobj = (MatrixObject*)(values[0].get());
+	this->N = mobj->matrix_ptr()->rows();
 	std::mt19937 rng(42);
-	std::vector<size_t> list(input.rows());
+	std::vector<size_t> list(N);
 	std::iota(list.begin(), list.end(), 0);
 	std::shuffle(list.begin(), list.end(), rng);
-	size_t size = sizeof(size_t) * input.rows();
+	size_t size = sizeof(size_t) * N;
 	cudaMallocAsync_throw(&randomlist, size);
 	cudaMemcpy(randomlist, list.data(), size, cudaMemcpyHostToDevice);
 }
@@ -285,19 +291,26 @@ pointer DatasetObject::__getattribute__(const QString& attrName)
 	if (attrName == "valid_set") {
 		return getValidSet();
 	}
+	if (attrName == "reset_batch") {
+		resetBatchPtr();
+		return makeShared<NoneObject>();
+	}
 	throw std::runtime_error(QString("Error: Attribute %1 does not exist").arg(attrName).toStdString());
 }
 
 pointer DatasetObject::getValidSet()
 {
 	// 不做校验，validsize总是小，model层只能控制百分比
-	assert(validsize <= input.rows());
-	auto validinput = input.sliceRowsByIndex(randomlist, validsize);
-	auto validreal = real.sliceRowsByIndex(randomlist, validsize);
-	auto iobj = makeShared<MatrixObject>(validinput);
-	auto robj = makeShared<MatrixObject>(validreal);
-	QVector<pointer> list{ iobj, robj };
-	return makeShared<ListObject>(std::move(list));
+	assert(validsize <= N);
+	QHash<pointer, pointer> result_container;
+	auto& container = dataset->data();
+	for (auto iter = container.begin(); iter != container.end(); ++iter) {
+		assert(iter.value()->getType() == MType::Matrix);
+		auto matrixObj = (MatrixObject*)(iter.value().get());
+		auto outputData = matrixObj->matrix_ptr()->sliceRowsByIndex(randomlist, validsize);
+		result_container[iter.key()] = makeShared<MatrixObject>(outputData);
+	}
+	return makeShared<DictObject>(std::move(result_container));
 }
 
 pointer DatasetObject::getNextBatchSet()
@@ -305,19 +318,27 @@ pointer DatasetObject::getNextBatchSet()
 	// drop_last = true;
 	size_t* beginidx = randomlist + batchptr;
 	auto nextBatchPtr = batchptr + batchsize;
-	if (nextBatchPtr > input.rows()) {
+	if (nextBatchPtr > N) {
 		return makeShared<NoneObject>();
 	}
-	auto batchinput = input.sliceRowsByIndex(beginidx, batchsize);
-	auto batchreal = real.sliceRowsByIndex(beginidx, batchsize);
+	QHash<pointer, pointer> result_container;
+	auto& container = dataset->data();
+	for (auto iter = container.begin(); iter != container.end(); ++iter) {
+		assert(iter.value()->getType() == MType::Matrix);
+		auto matrixObj = (MatrixObject*)(iter.value().get());
+		auto outputData = matrixObj->matrix_ptr()->sliceRowsByIndex(beginidx, batchsize);
+		result_container[iter.key()] = makeShared<MatrixObject>(outputData);
+	}
 	batchptr = nextBatchPtr;
-	auto iobj = makeShared<MatrixObject>(batchinput);
-	auto robj = makeShared<MatrixObject>(batchreal);
-	QVector<pointer> list{ iobj, robj };
-	return makeShared<ListObject>(std::move(list));
+	return makeShared<DictObject>(std::move(result_container));
 }
 
-pointer BoolObject::__ne__(pointer right) const
+void DatasetObject::resetBatchPtr()
+{
+	batchptr = validsize;
+}
+
+pointer BoolObject::__ne__(const pointer& right) const
 {
 	auto rightType = right->getType();
 	switch (rightType)
@@ -338,7 +359,7 @@ pointer BoolObject::__ne__(pointer right) const
 	}
 }
 
-pointer BoolObject::__and__(pointer right) const
+pointer BoolObject::__and__(const pointer& right) const
 {
 	auto rightType = right->getType();
 	switch (rightType)
@@ -359,7 +380,85 @@ pointer BoolObject::__and__(pointer right) const
 	}
 }
 
-pointer NoneObject::__ne__(pointer right) const
+pointer NoneObject::__ne__(const pointer& right) const
 {
 	return makeShared<BoolObject>(right->getType() != MType::None);
+}
+
+DictObject::DictObject() : MObject(MType::Dict)
+{
+}
+
+DictObject::DictObject(QHash<pointer, pointer>&& other) : MObject(MType::Dict), hashtable(std::move(other))
+{
+}
+
+pointer DictObject::__getitem__(const pointer& index) const
+{
+	auto iter = hashtable.find(index);
+	if (iter != hashtable.end())
+		return iter.value();
+	return makeShared<NoneObject>();
+}
+
+void DictObject::__setitem__(const pointer& index, const pointer& object)
+{
+	hashtable[index] = object;
+}
+
+pointer DictObject::__ne__(const pointer& other) const
+{
+	auto type = other->getType();
+	switch (type)
+	{
+	case MType::None: {
+		return makeShared<BoolObject>(true);
+		break;
+	}
+	default:
+		throw std::runtime_error("the \"__ne__\" hasn't been implemented");
+		break;
+	}
+	return nullptr;
+}
+
+pointer StringObject::__eq__(const pointer& r) const
+{
+	if (r->getType() != MType::String)
+		return makeShared<BoolObject>(false);
+	auto cond = value == r->getValue().toString();
+	return makeShared<BoolObject>(cond);
+}
+
+pointer IntObject::__add__(const pointer& right) const
+{
+	auto type = right->getType();
+	switch (type)
+	{
+	case MType::Int: {
+		return makeShared<IntObject>(value + right->getValue().toInt());
+	}
+	default: {
+		throw std::runtime_error("the \"__add__\" hasn't been implemented");
+		break;
+	}
+	}
+	return nullptr;
+}
+
+pointer IntObject::__ne__(const pointer& right) const
+{
+	auto type = right->getType();
+	switch (type)
+	{
+	case MType::Int: {
+		return makeShared<BoolObject>(value != right->getValue().toInt());
+		break;
+	}
+	default: {
+		throw std::runtime_error("the \"__ne__\" hasn't been implemented");
+		break;
+	}
+	}
+	return nullptr;
 }
