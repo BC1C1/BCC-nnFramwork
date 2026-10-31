@@ -3,16 +3,21 @@
 #include "MObject.h"
 #include "Compiler.h"
 #include "qstack.h"
+#include "functional"
 
 //enum class Code {
 //	LOAD_INT,			// [] -> [intObject]
 //	LOAD_STRING,		// [] -> [stringObject]
 //	LOAD_LIST,			// [obj1, obj2, obj3, 3] -> [listObject]
+//	LOAD_NONE,			// [] -> [None]
 //	LOAD_NAME,			// [] -> [object from environment]
+//	LOAD_ATTR,			// [obj] -> [attribute_of_obj]
+//	LOAD_INDEX,			// [expression, caller] -> [obj]
 //	STORE_VAR,			// [obj] -> []
 //	CREATE_OP,			// [stringObject] -> [operatorObject]
 //	FORWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
 //	BACKWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
+//	UPDATE,				// [optimizerObject] -> []
 //	ADD,				// [obj1, obj2] -> [obj_ret]
 //	INITORACCUMULATE,	// if operand is in environment, add in place, else assign. [obj] -> []
 //	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> [lossObj]
@@ -21,6 +26,13 @@
 //	JUMP,				// [] -> [], PC = operand.toInt()
 //	MAKE_WHILE,			// [intObj, intObj] -> [], frameStack: [] -> [frameObj(while)]
 //	WHILE_END,			// frameStack: [frameObj(while)] -> []
+//	UNPACK,				// [listObj(obj1, obj2)] -> [obj1, obj2]
+//	TOUNDEFINE,			// [] -> [] undefine in envir
+//	OBSERVE,			// [] -> [] operand is string list, from observe astnode, as statement not expression
+//	// binary op		// [left, right] -> [result]
+//	NE,
+//	AND,
+//
 //	HALT
 //};
 
@@ -29,11 +41,16 @@ class Interpreter
 public:
 	using pointer = MObject::pointer;
 public:
-	Interpreter() {
+	using ObserveFunction = std::function<void(const QHash<QString, pointer>&)>;
+public:
+	Interpreter() : observeFunction(nullptr) {
 		envir = makeShared<Environment>();
 	}
 	void setCode(const QVector<Instruction>& codes) {
 		this->codes = codes;
+	}
+	void setObserveFunction(ObserveFunction func) {
+		observeFunction = func;
 	}
 	void setDataSet(const QHash<QString, Matrix>& dataSet, size_t validsize, size_t batchsize) {
 		QHash<pointer, pointer> data;
@@ -74,6 +91,7 @@ public:
 			case Code::WHILE_END:			execute_while_end();					break;
 			case Code::UNPACK:				execute_unpack(operand);				break;
 			case Code::TOUNDEFINE:			execute_to_undefine(operand);			break;
+			case Code::OBSERVE:				execute_observe(operand);				break;
 			case Code::NE:					execute_ne();							break;
 			case Code::AND:					execute_and();							break;
 			case Code::ADD:					execute_add();							break;
@@ -182,6 +200,18 @@ private:
 	void execute_to_undefine(QVariant& operand) {
 		envir->deleteVar(operand.toString());
 	}
+	void execute_observe(QVariant& operand) {
+		auto container = operand.toStringList();
+		if (container.isEmpty()) return;
+		if (!observeFunction)
+			throw std::runtime_error("no observe function");
+		QHash<QString, pointer> ret;
+		for (const auto& name : operand.toStringList()) {
+			auto obj = envir->getObject(name);
+			ret[name] = obj;
+		}
+		observeFunction(ret);
+	}
 	void execute_ne() {
 		auto right = popValue();
 		auto left = popValue();
@@ -269,4 +299,5 @@ private:
 	QStack<pointer> valueStack;
 	QSharedPointer<Environment> envir;
 	QStack<QSharedPointer<FrameObject>> frameStack;
+	ObserveFunction observeFunction;
 };

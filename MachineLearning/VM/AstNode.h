@@ -13,7 +13,7 @@ Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine, While, For, Int, Index, String
+	ToUndefine, While, For, Int, Index, String, Observe
 };
 
 enum class BinaryOp;
@@ -217,6 +217,22 @@ public:
 	ToUndefineANode(const QString& varName);
 	virtual QJsonObject toJson() const override;
 	QString varName;
+};
+
+class ObserveANode : public ANode
+{
+public:
+	ObserveANode(const QStringList& stringlist) : ANode(ANodeType::Observe), stringlist(stringlist) {}
+	virtual QJsonObject toJson() const override {
+		QJsonObject ret;
+		ret["type"] = "Observe";
+		QJsonArray arr;
+		for (const auto& name : stringlist)
+			arr.append(name);
+		ret["stringlist"] = arr;
+		return ret;
+	}
+	QStringList stringlist;
 };
 
 struct AstList

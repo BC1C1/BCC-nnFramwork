@@ -462,3 +462,21 @@ pointer IntObject::__ne__(const pointer& right) const
 	}
 	return nullptr;
 }
+
+pointer FloatObject::__iadd__(const pointer& right)
+{
+	auto type = right->getType();
+	switch (type)
+	{
+	case MType::Float: {
+		value += right->getValue().toDouble();
+		return makeShared<NoneObject>();
+		break;
+	}
+	default: {
+		throw std::runtime_error("the \"__iadd__\" hasn't been implemented");
+		break;
+	}
+	}
+	return nullptr;
+}

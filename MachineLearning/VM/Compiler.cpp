@@ -28,6 +28,7 @@ QString CodeToQString(Code code)
 	case Code::NE:				return QStringLiteral("NE");
 	case Code::AND:				return QStringLiteral("AND");
 	case Code::LOAD_ATTR:		return QStringLiteral("LOAD_ATTR");
+	case Code::OBSERVE:			return QStringLiteral("OBSERVE");
 	}
 	return QStringLiteral("UNKNOWN");
 }

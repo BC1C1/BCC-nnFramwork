@@ -25,6 +25,7 @@ enum class Code {
 	WHILE_END,			// frameStack: [frameObj(while)] -> []
 	UNPACK,				// [listObj(obj1, obj2)] -> [obj1, obj2]
 	TOUNDEFINE,			// [] -> [] undefine in envir
+	OBSERVE,			// [] -> [] operand is string list, from observe astnode, as statement not expression
 	// binary op		// [left, right] -> [result]
 	NE,
 	AND,
@@ -192,6 +193,11 @@ private:
 			auto obj = (OptimizerCallANode*)(statement.get());
 			cache.push_back({ Code::LOAD_NAME, obj->optimizerName });
 			cache.push_back({ Code::UPDATE });
+			break;
+		}
+		case ANodeType::Observe: {
+			auto obj = (ObserveANode*)(statement.get());
+			cache.push_back({ Code::OBSERVE, obj->stringlist });
 			break;
 		}
 		case ANodeType::OperatorDefine: {

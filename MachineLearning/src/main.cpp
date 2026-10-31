@@ -268,8 +268,6 @@ public:
         // 设置默认参数
         setOptimizer("Adam");
         setLossFunction("CrossEntropy");
-        setBatchsize(64); // CIFAR-10 常用 batchsize
-        setTrainTimes(50); // 假设训练 50 个 epoch
     }
 
     virtual void forward() override {
@@ -309,9 +307,12 @@ int main() {
     CifarVGGModel model;
     model.bindInput("x", input);
     model.bindOutputTarget("y", target);
+    model.setBatchsize(64);
+    model.setTrainTimes(5);
     model.setLossFunction("CrossEntropy");
     model.setOptimizer("Adam");
     model.train();
+
 
     // rebind 没做
     //reader.readTest();
