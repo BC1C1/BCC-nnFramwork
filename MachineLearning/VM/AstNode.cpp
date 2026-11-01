@@ -1,5 +1,5 @@
 #include "AstNode.h"
-
+using APointer = QSharedPointer<ANode>;
 QString BinaryOpToQString(BinaryOp binaryOp)
 {
 	switch (binaryOp)
@@ -32,6 +32,14 @@ QJsonObject BlockANode::toJson() const
 	return ret;
 }
 
+QVector<APointer> BlockANode::expand()
+{
+	QVector<APointer> ret;
+	for (auto s : statements)
+		ret.append(s->expand());
+	return ret;
+}
+
 InitOrAccumulateANode::InitOrAccumulateANode(APointer left, APointer right, bool isNeedToUnpack)
 	: ANode(ANodeType::InitOrAccumulate), left(left), right(right), isNeedToUnpack(isNeedToUnpack)
 {
@@ -47,6 +55,11 @@ QJsonObject InitOrAccumulateANode::toJson() const
 	return ret;
 }
 
+QVector<APointer> InitOrAccumulateANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
+}
+
 VariableANode::VariableANode(const QString& name)
 	: ANode(ANodeType::Variable), name(name)
 {
@@ -60,8 +73,8 @@ QJsonObject VariableANode::toJson() const
 	return ret;
 }
 
-OperatorCallANode::OperatorCallANode(const QString& name, APointer list)
-	: ANode(ANodeType::OperatorCall), name(name), list(list)
+OperatorCallANode::OperatorCallANode(const QString& name, APointer list, bool isForward)
+	: ANode(ANodeType::OperatorCall), name(name), list(list), isForward(isForward)
 {
 }
 
@@ -93,6 +106,11 @@ QJsonObject OperatorDefineANode::toJson() const
 	return ret;
 }
 
+QVector<APointer> OperatorDefineANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
+}
+
 QJsonObject ListANode::toJson() const
 {
 	QJsonObject ret;
@@ -122,6 +140,11 @@ QJsonObject LossFuntionDefineANode::toJson() const
 	ret["lossName"] = lossName;
 	ret["outputName"] = outputName;
 	return ret;
+}
+
+QVector<APointer> LossFuntionDefineANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
 }
 
 LossFunctionCallANode::LossFunctionCallANode(const QString& lossName, APointer pred, APointer real)
@@ -157,23 +180,9 @@ QJsonObject OptimizerDefineANode::toJson() const
 	return ret;
 }
 
-TrainWhileANode::TrainWhileANode(APointer condition,
-	APointer loadDataAndClear, APointer forward, APointer backward, APointer update) 
-	: ANode(ANodeType::TrainWhileANode), condition(condition), 
-	loadDataAndClear(loadDataAndClear), forward(forward), backward(backward), update(update)
+QVector<APointer> OptimizerDefineANode::expand()
 {
-}
-
-QJsonObject TrainWhileANode::toJson() const
-{
-	QJsonObject ret;
-	ret["type"] = "TrainWhile";
-	ret["condition"] = condition->toJson();
-	ret["loadDataAndClear"] = loadDataAndClear->toJson();
-	ret["forward"] = forward->toJson();
-	ret["backward"] = backward->toJson();
-	ret["update"] = update->toJson();
-	return ret;
+	return QVector<APointer>{sharedFromThis()};
 }
 
 Binary::Binary(BinaryOp op, APointer left, APointer right)
@@ -204,6 +213,11 @@ QJsonObject AssignmentANode::toJson() const
 	ret["right"] = right->toJson();
 	ret["isNeedToUnpack"] = isNeedToUnpack ? "true" : "false";
 	return ret;
+}
+
+QVector<APointer> AssignmentANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
 }
 
 QJsonObject NoneANode::toJson() const
@@ -252,6 +266,11 @@ QJsonObject ToUndefineANode::toJson() const
 	return ret;
 }
 
+QVector<APointer> ToUndefineANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
+}
+
 WhileANode::WhileANode(APointer condition, APointer block) 
 	: ANode(ANodeType::While), condition(condition), block(block)
 {
@@ -266,6 +285,13 @@ QJsonObject WhileANode::toJson() const
 	return ret;
 }
 
+QVector<APointer> WhileANode::expand()
+{
+	auto expanded = block->expand();
+	auto newBlock = makeShared<BlockANode>(std::move(expanded));
+	return QVector<APointer>{makeShared<WhileANode>(condition, newBlock)};
+}
+
 ForANode::ForANode(APointer init, APointer whileNode) 
 	: ANode(ANodeType::For), init(init), whileNode(whileNode)
 {
@@ -277,6 +303,13 @@ QJsonObject ForANode::toJson() const
 	ret["type"] = "for";
 	ret["init"] = init->toJson();
 	ret["while"] = whileNode->toJson();
+	return ret;
+}
+
+QVector<APointer> ForANode::expand()
+{
+	auto ret = init->expand();
+	ret.append(whileNode->expand());
 	return ret;
 }
 
@@ -308,4 +341,55 @@ QJsonObject StringANode::toJson() const
 	ret["type"] = "String";
 	ret["value"] = value;
 	return ret;
+}
+
+InsertPointANode::InsertPointANode(const QString& point) : ANode(ANodeType::InsertPoint), point(point)
+{
+}
+
+QJsonObject InsertPointANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "InsertPoint";
+	ret["pointname"] = point;
+	return ret;
+}
+
+TemplateBlockANode::TemplateBlockANode(APointer block, QSharedPointer<QHash<QString, APointer>> hooks)
+	: ANode(ANodeType::TemplateBlock), block(block), hooks(hooks)
+{
+}
+
+QJsonObject TemplateBlockANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Template";
+	ret["block"] = block->toJson();
+	return ret;
+}
+
+QVector<APointer> TemplateBlockANode::expand()
+{
+	QVector<APointer> ret;
+	assert(block->type == ANodeType::Block);
+	for (auto s : ((BlockANode*)(block.get()))->statements) {
+		if (s->type == ANodeType::InsertPoint) {
+			QString& name = ((InsertPointANode*)(s.get()))->point;
+			auto iter = (*hooks).find(name);
+			if (iter == (*hooks).end()) {
+				QString errmsg = QString("invalid insert point, no name: %1").arg(name);
+				throw std::runtime_error(errmsg.toStdString());
+			}
+			ret.append(iter.value()->expand());
+		}
+		else {
+			ret.append(s->expand());
+		}
+	}
+	return ret;
+}
+
+QVector<APointer> ObserveANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
 }

@@ -65,6 +65,10 @@ public:
 		throw std::runtime_error("the \"__hash__\" hasn't been implemented");
 	}
 
+	virtual Matrix asMatrix() const {
+		throw std::runtime_error("the \"asMatrix\" hasn't been implemented");
+	}
+
 private:
 	MType type;
 };
@@ -124,6 +128,9 @@ public:
 		return data.data_gpu();
 	}
 	Matrix* matrix_ptr() { return &data; }
+	virtual Matrix asMatrix() const override {
+		return data;
+	}
 public:
 	virtual pointer __iadd__(const pointer& other) override;
 private:

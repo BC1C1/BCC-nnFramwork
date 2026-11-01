@@ -8,12 +8,13 @@
 #include "qjsonarray.h"
 #include "iostream"
 #include "qjsondocument.h"
+#include <QMetaEnum>
 using StringIntHash = QHash<QString, int>;
 Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine, While, For, Int, Index, String, Observe
+	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock
 };
 
 enum class BinaryOp;
@@ -24,12 +25,16 @@ enum class BinaryOp {
 	NE, AND, ADD
 };
 
-class ANode {
+class ANode : public QEnableSharedFromThis<ANode> 
+{
 public:
 	using APointer = QSharedPointer<ANode>;
 	ANode(ANodeType type);
 	virtual ~ANode() = default;
 	virtual QJsonObject toJson() const = 0;
+	virtual QVector<APointer> expand() {
+		throw std::runtime_error("no expand");
+	}
 	ANodeType type;
 	virtual void print(bool compact = true) const {
 		QJsonDocument doc(toJson());
@@ -41,16 +46,33 @@ public:
 
 class BlockANode : public ANode {
 public:
-	BlockANode(QVector<APointer>&& statements);
+	BlockANode(QVector<APointer>&& statements = QVector<APointer>());
 	virtual QJsonObject toJson() const override;
-public:
+	virtual QVector<APointer> expand() override;
 	QVector<APointer> statements;
+};
+
+class InsertPointANode : public ANode {
+public:
+	InsertPointANode(const QString& point);
+	virtual QJsonObject toJson() const override;
+	QString point;
+};
+
+class TemplateBlockANode : public ANode {
+public:
+	TemplateBlockANode(APointer block, QSharedPointer<QHash<QString, APointer>>);
+	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
+	APointer block;
+	QSharedPointer<QHash<QString, APointer>> hooks;
 };
 
 class InitOrAccumulateANode : public ANode {
 public:
 	InitOrAccumulateANode(APointer left, APointer right, bool isNeedToUnpack = false);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	APointer right;
 	APointer left;
 	bool isNeedToUnpack;
@@ -60,27 +82,17 @@ class AssignmentANode : public ANode {
 public:
 	AssignmentANode(APointer left, APointer right, bool isNeedToUnpack = false);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	APointer left;
 	APointer right;
 	bool isNeedToUnpack;
-};
-
-class TrainWhileANode : public ANode {
-public:
-	TrainWhileANode(APointer condition, 
-		APointer loadDataAndClear, APointer forward, APointer backward, APointer update);
-	virtual QJsonObject toJson() const override;
-	APointer condition;
-	APointer loadDataAndClear;
-	APointer forward;
-	APointer backward;
-	APointer update;
 };
 
 class WhileANode : public ANode {
 public:
 	WhileANode(APointer condition, APointer block);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	APointer condition;
 	APointer block;
 };
@@ -89,6 +101,7 @@ class ForANode : public ANode {
 public:
 	ForANode(APointer init, APointer whileNode);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	APointer init;		// block
 	APointer whileNode;	// statement
 };
@@ -152,10 +165,11 @@ public:
 class OperatorCallANode : public ANode
 {
 public:
-	OperatorCallANode(const QString& name, APointer list);
+	OperatorCallANode(const QString& name, APointer list, bool isForward);
 	virtual QJsonObject toJson() const override;
 	QString name;
 	APointer list;
+	bool isForward;
 };
 
 class OperatorDefineANode : public ANode
@@ -163,6 +177,7 @@ class OperatorDefineANode : public ANode
 public:
 	OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData = StringIntHash());
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	QString opName;
 	QString userName;
 	StringIntHash configData;
@@ -180,6 +195,7 @@ class LossFuntionDefineANode : public ANode
 public:
 	LossFuntionDefineANode(const QString& lossName, const QString& outputName);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	QString lossName;
 	QString outputName;
 };
@@ -199,6 +215,7 @@ class OptimizerDefineANode : public ANode
 public:
 	OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	QString optimizerName;
 	QStringList operatorNames;
 };
@@ -216,6 +233,7 @@ class ToUndefineANode : public ANode
 public:
 	ToUndefineANode(const QString& varName);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	QString varName;
 };
 
@@ -223,6 +241,7 @@ class ObserveANode : public ANode
 {
 public:
 	ObserveANode(const QStringList& stringlist) : ANode(ANodeType::Observe), stringlist(stringlist) {}
+	virtual QVector<APointer> expand() override;
 	virtual QJsonObject toJson() const override {
 		QJsonObject ret;
 		ret["type"] = "Observe";
@@ -243,4 +262,35 @@ struct AstList
 	APointer forward;	// forward + loss forward
 	APointer backward;	// loss backwad + backward
 	APointer update;
+};
+
+namespace Algo {
+	Q_NAMESPACE
+	enum class InsertPoint
+	{
+		PHASE1_HEAD,		// before clear
+		PHASE1_END,			// after clear and update dataset
+		PHASE2_HEAD,		// after backward before update params
+		PHASE2_END,			// after update params and get next batch
+		INIT,				// before outer loop
+		BODY_HEAD,			// head of outer loop body
+		BODY_END,			// end of outer loop body
+	};
+	Q_ENUM_NS(InsertPoint);
+	inline uint qHash(InsertPoint key, uint seed = 0) noexcept
+	{
+		return ::qHash(static_cast<int>(key), seed); 
+	}
+}
+using Algo::InsertPoint;
+
+struct TemplateHandle
+{
+	using APointer = QSharedPointer<ANode>;
+public:
+	APointer block;
+	QSharedPointer<QHash<QString, APointer>> hooks;
+	void on(const QString& name, APointer node) {
+		(*hooks)[name] = node;
+	}
 };
