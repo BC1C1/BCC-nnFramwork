@@ -480,3 +480,21 @@ pointer FloatObject::__iadd__(const pointer& right)
 	}
 	return nullptr;
 }
+
+pointer FloatObject::__add__(const pointer& right) const
+{
+	auto type = right->getType();
+	switch (type)
+	{
+	case MType::Float: {
+		auto value = this->value + right->getValue().toDouble();
+		return makeShared<FloatObject>(value);
+		break;
+	}
+	default: {
+		throw std::runtime_error("the \"__add__\" hasn't been implemented");
+		break;
+	}
+	}
+	return nullptr;
+}

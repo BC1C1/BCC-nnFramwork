@@ -84,6 +84,7 @@ QJsonObject OperatorCallANode::toJson() const
 	ret["type"] = "OperatorCall";
 	ret["name"] = name;
 	ret["params"] = list->toJson();
+	ret["isForward"] = isForward ? "true" : "false";
 	return ret;
 }
 
@@ -147,8 +148,8 @@ QVector<APointer> LossFuntionDefineANode::expand()
 	return QVector<APointer>{sharedFromThis()};
 }
 
-LossFunctionCallANode::LossFunctionCallANode(const QString& lossName, APointer pred, APointer real)
-	: ANode(ANodeType::LossCall), lossName(lossName), pred(pred), real(real)
+LossFunctionCallANode::LossFunctionCallANode(const QString& lossName, APointer pred, APointer real, bool isForward)
+	: ANode(ANodeType::LossCall), lossName(lossName), pred(pred), real(real), isForward(isForward)
 {
 }
 
@@ -159,6 +160,7 @@ QJsonObject LossFunctionCallANode::toJson() const
 	ret["lossName"] = lossName;
 	ret["pred"] = pred->toJson();
 	ret["real"] = real->toJson();
+	ret["isForward"] = isForward ? "true" : "false";
 	return ret;
 }
 
@@ -252,6 +254,11 @@ QJsonObject OptimizerCallANode::toJson() const
 	ret["type"] = "OptimizerCall";
 	ret["optimizerName"] = optimizerName;
 	return ret;
+}
+
+QVector<APointer> OptimizerCallANode::expand()
+{
+	return QVector<APointer>{sharedFromThis()};
 }
 
 ToUndefineANode::ToUndefineANode(const QString& varName) : ANode(ANodeType::ToUndefine), varName(varName)
@@ -389,7 +396,29 @@ QVector<APointer> TemplateBlockANode::expand()
 	return ret;
 }
 
+ObserveANode::ObserveANode(const QString& id, const QStringList& stringlist) 
+	: ANode(ANodeType::Observe), stringlist(stringlist), id(id) {}
+
 QVector<APointer> ObserveANode::expand()
 {
 	return QVector<APointer>{sharedFromThis()};
+}
+
+QJsonObject ObserveANode::toJson() const {
+	QJsonObject ret;
+	ret["type"] = "Observe";
+	ret["id"] = id;
+	QJsonArray arr;
+	for (const auto& name : stringlist)
+		arr.append(name);
+	ret["stringlist"] = arr;
+	return ret;
+}
+
+QJsonObject FloatANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Float";
+	ret["value"] = value;
+	return ret;
 }

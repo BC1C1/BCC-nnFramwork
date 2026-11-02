@@ -93,6 +93,7 @@ public:
 	FloatObject(double value) : MObject(MType::Float), value(value) {}
 	virtual QVariant getValue() const override { return value; }
 	virtual pointer __iadd__(const pointer& right) override;
+	virtual pointer __add__(const pointer& right) const override;
 private:
 	double value;
 };

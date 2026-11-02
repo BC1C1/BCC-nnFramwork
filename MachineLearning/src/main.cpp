@@ -296,6 +296,38 @@ public:
 
         addOutput(out, "y");
     }
+    virtual void declear(FlowBuilder& builder) override {
+        auto trainTemplate = builder.makeTrainTemplate();
+        auto& trainHooks = *trainTemplate.hooks;
+        // 训练轮数改回来
+        auto epochSet = FlowBuilder::makeAssign("epochs", FlowBuilder::makeInt(20));
+        trainHooks["init"] = FlowBuilder::makeBlock(epochSet->expand());
+        // 把batch_cnt加回来, 现在loss是赋值，所以要手动收集loss
+        auto initBatchCnt = FlowBuilder::makeAssign("batch_cnt", FlowBuilder::makeInt(0));
+        auto resetLoss = FlowBuilder::makeAssign("y_loss", FlowBuilder::makeFloat(0));
+        trainHooks["before_body"] = FlowBuilder::makeBlock({ initBatchCnt, resetLoss });
+        // batch_cnt累加, loss累加
+        auto batch_cntPP = FlowBuilder::makeAssign("batch_cnt",
+            FlowBuilder::makeBinary(BinaryOp::ADD,
+                FlowBuilder::makeVar("batch_cnt"), FlowBuilder::makeInt(1)));
+        trainHooks["before_phase1"] = FlowBuilder::makeBlock({ batch_cntPP });
+        auto lossPP = FlowBuilder::makeAssign("y_loss",
+            FlowBuilder::makeBinary(BinaryOp::ADD,
+                FlowBuilder::makeVar("y_loss"), FlowBuilder::makeVar(naming::loss("y"))));
+        trainHooks["before_phase2"] = FlowBuilder::makeBlock({ lossPP });
+        // 每个batch观察loss
+        auto observeLoss = FlowBuilder::makeObserve("observe_loss", { "y_loss", "batch_cnt"});
+        trainHooks["after_body"] = FlowBuilder::makeBlock({ observeLoss });
+        builder.addStage(trainTemplate);
+
+        auto observeLossFunc = [](const QHash<QString, Interpreter::pointer>& table) {
+            auto lossValue = table["y_loss"]->getValue().toDouble();
+            auto batch_cnt = table["batch_cnt"]->getValue().toInt();
+            std::cout << "batch_cnt: " << batch_cnt << std::endl;
+            std::cout << "loss: " << lossValue / batch_cnt << std::endl;
+        };
+        builder.addObserveFunc("observe_loss", observeLossFunc);
+    }
 };
 
 int main() {
@@ -311,13 +343,8 @@ int main() {
     model.setTrainTimes(5);
     model.setLossFunction("CrossEntropy");
     model.setOptimizer("Adam");
-    model.train();
 
+    model.run();
 
-    // rebind 没做
-    //reader.readTest();
-    //model.bindInput("x", reader.testData);
-    //model.bindOutputTarget("y", reader.testLabel);
-    //model.predict();
     return 0;
 }

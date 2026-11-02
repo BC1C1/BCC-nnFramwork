@@ -43,14 +43,14 @@ public:
 public:
 	using ObserveFunction = std::function<void(const QHash<QString, pointer>&)>;
 public:
-	Interpreter() : observeFunction(nullptr) {
+	Interpreter() {
 		envir = makeShared<Environment>();
 	}
 	void setCode(const QVector<Instruction>& codes) {
 		this->codes = codes;
 	}
-	void setObserveFunction(ObserveFunction func) {
-		observeFunction = func;
+	void setObserveFunction(const QHash<QString, ObserveFunction>& funcs) {
+		observeFunctionTable = funcs;
 	}
 	void setDataSet(const QHash<QString, Matrix>& dataSet, size_t validsize, size_t batchsize) {
 		QHash<pointer, pointer> data;
@@ -71,6 +71,7 @@ public:
 			switch (currCodeType)
 			{
 			case Code::LOAD_INT:			execute_load_int(operand);				break;
+			case Code::LOAD_FLOAT:			execute_load_float(operand);			break;
 			case Code::LOAD_STRING:			execute_load_string(operand);			break;
 			case Code::LOAD_LIST:			execute_load_list();					break;
 			case Code::LOAD_NONE:			execute_load_none();					break;
@@ -110,6 +111,11 @@ private:
 	void execute_load_int(QVariant& operand) {
 		int value = operand.toInt();
 		auto obj = makeShared<IntObject>(value);
+		pushValue(obj);
+	}
+	void execute_load_float(QVariant& operand) {
+		double value = operand.toDouble();
+		auto obj = makeShared<FloatObject>(value);
 		pushValue(obj);
 	}
 	void execute_load_string(QVariant& operand) {
@@ -201,16 +207,18 @@ private:
 		envir->deleteVar(operand.toString());
 	}
 	void execute_observe(QVariant& operand) {
+		auto id = popValue()->getValue().toString();
 		auto container = operand.toStringList();
 		if (container.isEmpty()) return;
-		if (!observeFunction)
+		auto iter = observeFunctionTable.find(id);
+		if (iter == observeFunctionTable.end())
 			throw std::runtime_error("no observe function");
 		QHash<QString, pointer> ret;
 		for (const auto& name : operand.toStringList()) {
 			auto obj = envir->getObject(name);
 			ret[name] = obj;
 		}
-		observeFunction(ret);
+		iter.value()(ret);
 	}
 	void execute_ne() {
 		auto right = popValue();
@@ -299,5 +307,5 @@ private:
 	QStack<pointer> valueStack;
 	QSharedPointer<Environment> envir;
 	QStack<QSharedPointer<FrameObject>> frameStack;
-	ObserveFunction observeFunction;
+	QHash<QString, ObserveFunction> observeFunctionTable;
 };

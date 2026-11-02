@@ -11,22 +11,19 @@
 class Core
 {
 public:
+	using APointer = Parser::APointer;
 	using pointer = Interpreter::pointer;
 public:
 	Core() :isCompile(false) {}
-	void setData(const QPair<Graph, QHash<QString, GPointer>>& data,
-		const QString& optName, const QHash<QString, QString>& lossConfig,
-		const QHash<QString, Matrix> dataSet, size_t epochs, const QStringList& portNameList,
-		size_t validsize, size_t batchsize, const QHash<InsertPoint, Parser::APointer>& hooks) {
-		parser.setData(data, optName, lossConfig, epochs, portNameList, hooks);
+	void setData(const QHash<QString, Matrix> dataSet, size_t validsize, size_t batchsize) {
 		interpreter.setDataSet(dataSet, validsize, batchsize);
 	}
-	void setObserver(Interpreter::ObserveFunction func) {
+	void setAst(APointer ast) { this->ast = ast; }
+	void setObserver(const QHash<QString, Interpreter::ObserveFunction>& func) {
 		interpreter.setObserveFunction(func);
 	}
 	void compile() {
 		clearAll();
-		auto ast = parser.parse();
 		compiler.setAST(ast);
 		compiler.compileAST();
 		isCompile = true;
@@ -48,8 +45,8 @@ public:
 		interpreter.run();
 	}
 private:
-	Parser parser;
 	Compiler compiler;
 	Interpreter interpreter;
 	bool isCompile;
+	APointer ast;
 };

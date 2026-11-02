@@ -4,6 +4,7 @@
 
 enum class Code {
 	LOAD_INT,			// [] -> [intObject]
+	LOAD_FLOAT,			// [] -> [floatObject]
 	LOAD_STRING,		// [] -> [stringObject]
 	LOAD_LIST,			// [obj1, obj2, obj3, 3] -> [listObject]
 	LOAD_NONE,			// [] -> [None]
@@ -25,7 +26,7 @@ enum class Code {
 	WHILE_END,			// frameStack: [frameObj(while)] -> []
 	UNPACK,				// [listObj(obj1, obj2)] -> [obj1, obj2]
 	TOUNDEFINE,			// [] -> [] undefine in envir
-	OBSERVE,			// [] -> [] operand is string list, from observe astnode, as statement not expression
+	OBSERVE,			// [str(id)] -> [] operand is string list, from observe astnode, as statement not expression
 	// binary op		// [left, right] -> [result]
 	NE,
 	AND,
@@ -58,18 +59,18 @@ public:
 	QVector<Instruction> compileAST() 
 	{
 		compileDefines(ast);
-		compileBlock(ast, true); //第二个参数无所谓
+		compileBlock(ast);
 		cache.push_back({ Code::HALT });
 		return cache;
 	}
 	void clear() { cache.clear(); }
 	QVector<Instruction> getCodes() { return cache; }
 private:
-	void compileBlock(APointer block, bool isForward) {
+	void compileBlock(APointer block) {
 		if (block->type != ANodeType::Block) throw;
 		auto obj = (BlockANode*)(block.get());
 		for (const auto& stmt : obj->statements) {
-			compileStatement(stmt, isForward);
+			compileStatement(stmt);
 		}
 	}
 	void compileDefines(APointer block) {
@@ -99,13 +100,13 @@ private:
 			}
 		}
 	}
-	void compileStatement(APointer statement, bool isForward) {
+	void compileStatement(APointer statement) {
 		auto type = statement->type;
 		switch (type)
 		{
 		case ANodeType::Assignment: {
 			auto obj = (AssignmentANode*)(statement.get());
-			compileExpression(obj->right, isForward);
+			compileExpression(obj->right);
 			assert(obj->left->type == ANodeType::List);
 			auto listObj = (ListANode*)(obj->left.get());
 			auto& vars = listObj->elements;
@@ -122,7 +123,7 @@ private:
 		}
 		case ANodeType::InitOrAccumulate: {
 			auto obj = (InitOrAccumulateANode*)(statement.get());
-			compileExpression(obj->right, isForward);
+			compileExpression(obj->right);
 			assert(obj->left->type == ANodeType::List);
 			auto listObj = (ListANode*)(obj->left.get());
 			auto& vars = listObj->elements;
@@ -144,10 +145,10 @@ private:
 			cache.push_back({ Code::MAKE_WHILE });
 			auto loopBegin = cache.size();
 			cache[beginIndex].operand = loopBegin;
-			compileExpression(obj->condition, isForward);
+			compileExpression(obj->condition);
 			auto conditionIndex = cache.size();	
 			cache.push_back({ Code::JUMP_IF_FALSE });
-			compileBlock(obj->block, isForward); 
+			compileBlock(obj->block); 
 			cache.push_back({ Code::JUMP, loopBegin });
 			auto loopEnd = cache.size();
 			cache[endIndex].operand = loopEnd;
@@ -157,31 +158,8 @@ private:
 		}
 		case ANodeType::For: {
 			auto obj = (ForANode*)(statement.get());
-			compileBlock(obj->init, isForward);
-			compileStatement(obj->whileNode, isForward);
-			break;
-		}
-		case ANodeType::TrainWhileANode: {
-			auto obj = (TrainWhileANode*)(statement.get());
-			auto beginIndex = cache.size(); 
-			cache.push_back({ Code::LOAD_INT }); 
-			auto endIndex = cache.size();
-			cache.push_back({ Code::LOAD_INT });
-			cache.push_back({ Code::MAKE_WHILE });
-			auto loopBegin = cache.size();
-			cache[beginIndex].operand = loopBegin;
-			compileExpression(obj->condition, isForward);
-			auto conditionIndex = cache.size();
-			cache.push_back({ Code::JUMP_IF_FALSE });	// 等待回填，和break需要的位置一样
-			compileBlock(obj->loadDataAndClear, true); // 第二个参数无所谓
-			compileBlock(obj->forward, true);
-			compileBlock(obj->backward, false);
-			compileBlock(obj->update, false); // 也无所谓，不过true、true、false、false很整齐
-			cache.push_back({ Code::JUMP, loopBegin }); 
-			auto loopEnd = cache.size();
-			cache[endIndex].operand = loopEnd;
-			cache[conditionIndex].operand = loopEnd;
-			cache.push_back({ Code::WHILE_END });
+			compileBlock(obj->init);
+			compileStatement(obj->whileNode);
 			break;
 		}
 		case ANodeType::ToUndefine: {
@@ -197,6 +175,8 @@ private:
 		}
 		case ANodeType::Observe: {
 			auto obj = (ObserveANode*)(statement.get());
+			auto& id = obj->id;
+			cache.push_back({ Code::LOAD_STRING, id });
 			cache.push_back({ Code::OBSERVE, obj->stringlist });
 			break;
 		}
@@ -210,12 +190,12 @@ private:
 			break;
 		}
 		default: {
-			compileExpression(statement, isForward);
+			compileExpression(statement);
 			break;
 		}
 		}
 	}
-	void compileExpression(APointer expr, bool isForward) {
+	void compileExpression(APointer expr) {
 		auto type = expr->type;
 		switch (type)
 		{
@@ -227,8 +207,9 @@ private:
 		}
 		case ANodeType::OperatorCall: {
 			auto obj = (OperatorCallANode*)(expr.get());
-			compileExpression(obj->list, isForward);
+			compileExpression(obj->list);
 			cache.push_back({ Code::LOAD_NAME, obj->name });
+			auto isForward = obj->isForward;
 			if (isForward)
 				cache.push_back({ Code::FORWARD });
 			else
@@ -239,10 +220,11 @@ private:
 			auto obj = (LossFunctionCallANode*)(expr.get());
 			QVector<APointer> list{ obj->pred, obj->real };
 			auto listObj = makeShared<ListANode>(std::move(list));
-			compileExpression(listObj, isForward);
+			compileExpression(listObj);
 			assert(obj->pred->type == ANodeType::Variable);
 			auto outputName = ((VariableANode*)(obj->pred.get()))->name;
 			cache.push_back({ Code::LOAD_NAME, outputName + obj->lossName }); // 和上面呼应
+			auto isForward = obj->isForward;
 			if (isForward)
 				cache.push_back({ Code::FORWARD });
 			else
@@ -251,22 +233,22 @@ private:
 		}
 		case ANodeType::Attribute: {
 			auto obj = (AttributeANode*)(expr.get());
-			compileExpression(obj->caller, isForward);
+			compileExpression(obj->caller);
 			cache.push_back({ Code::LOAD_ATTR, obj->attributeName });
 			break;
 		}
 		case ANodeType::Index: {
 			auto obj = (IndexANode*)(expr.get());
-			compileExpression(obj->expression, isForward);
-			compileExpression(obj->caller, isForward);
+			compileExpression(obj->expression);
+			compileExpression(obj->caller);
 			cache.push_back({ Code::LOAD_INDEX });
 			break;
 		}
 		case ANodeType::Binary: {
 			auto obj = (Binary*)(expr.get());
 			auto opType = obj->op;
-			compileExpression(obj->left, isForward);
-			compileExpression(obj->right, isForward);
+			compileExpression(obj->left);
+			compileExpression(obj->right);
 			switch (opType)
 			{
 			case BinaryOp::NE: {
@@ -290,7 +272,7 @@ private:
 		case ANodeType::List: {
 			auto obj = (ListANode*)(expr.get());
 			for (auto& p : obj->elements) {
-				compileExpression(p, isForward);
+				compileExpression(p);
 			}
 			cache.push_back({ Code::LOAD_INT, obj->elements.size() });
 			cache.push_back({ Code::LOAD_LIST });
@@ -303,6 +285,11 @@ private:
 		case ANodeType::Int: {
 			auto obj = (IntANode*)(expr.get());
 			cache.push_back({ Code::LOAD_INT, obj->value });
+			break;
+		}
+		case ANodeType::Float: {
+			auto obj = (FloatANode*)(expr.get());
+			cache.push_back({ Code::LOAD_FLOAT, obj->value });
 			break;
 		}
 		case ANodeType::String: {

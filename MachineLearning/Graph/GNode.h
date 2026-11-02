@@ -92,3 +92,12 @@ struct Graph
 	QSet<GPointer> inputs;
 	QSet<GPointer> outputs;
 };
+
+struct GraphDataConfig
+{
+	Graph graph;
+	QHash<QString, GPointer> ops;
+	QString optimizerName;
+	QHash<QString, QString> lossConfig;
+	QStringList portNameList;
+};

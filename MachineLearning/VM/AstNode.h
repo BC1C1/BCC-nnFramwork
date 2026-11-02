@@ -14,7 +14,7 @@ Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock
+	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock, Float
 };
 
 enum class BinaryOp;
@@ -154,10 +154,18 @@ public:
 	int value;
 };
 
+class FloatANode : public ANode
+{
+public:
+	FloatANode(double value) : ANode(ANodeType::Float), value(value) {}
+	virtual QJsonObject toJson() const override;
+	double value;
+};
+
 class StringANode : public ANode
 {
 public:
-	StringANode(QString value) : ANode(ANodeType::String), value(value) {}
+	StringANode(const QString& value) : ANode(ANodeType::String), value(value) {}
 	virtual QJsonObject toJson() const override;
 	QString value;
 };
@@ -203,11 +211,12 @@ public:
 class LossFunctionCallANode : public ANode
 {
 public:
-	LossFunctionCallANode(const QString& lossName, APointer pred, APointer real);
+	LossFunctionCallANode(const QString& lossName, APointer pred, APointer real, bool isForward);
 	virtual QJsonObject toJson() const override;
 	QString lossName;
 	APointer pred;
 	APointer real;
+	bool isForward;
 };
 
 class OptimizerDefineANode : public ANode
@@ -225,6 +234,7 @@ class OptimizerCallANode : public ANode
 public:
 	OptimizerCallANode(const QString& optimizerName);
 	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
 	QString optimizerName;
 };
 
@@ -240,18 +250,11 @@ public:
 class ObserveANode : public ANode
 {
 public:
-	ObserveANode(const QStringList& stringlist) : ANode(ANodeType::Observe), stringlist(stringlist) {}
+	ObserveANode(const QString& id, const QStringList& stringlist);
 	virtual QVector<APointer> expand() override;
-	virtual QJsonObject toJson() const override {
-		QJsonObject ret;
-		ret["type"] = "Observe";
-		QJsonArray arr;
-		for (const auto& name : stringlist)
-			arr.append(name);
-		ret["stringlist"] = arr;
-		return ret;
-	}
+	virtual QJsonObject toJson() const override;
 	QStringList stringlist;
+	QString id;
 };
 
 struct AstList
@@ -263,26 +266,6 @@ struct AstList
 	APointer backward;	// loss backwad + backward
 	APointer update;
 };
-
-namespace Algo {
-	Q_NAMESPACE
-	enum class InsertPoint
-	{
-		PHASE1_HEAD,		// before clear
-		PHASE1_END,			// after clear and update dataset
-		PHASE2_HEAD,		// after backward before update params
-		PHASE2_END,			// after update params and get next batch
-		INIT,				// before outer loop
-		BODY_HEAD,			// head of outer loop body
-		BODY_END,			// end of outer loop body
-	};
-	Q_ENUM_NS(InsertPoint);
-	inline uint qHash(InsertPoint key, uint seed = 0) noexcept
-	{
-		return ::qHash(static_cast<int>(key), seed); 
-	}
-}
-using Algo::InsertPoint;
 
 struct TemplateHandle
 {

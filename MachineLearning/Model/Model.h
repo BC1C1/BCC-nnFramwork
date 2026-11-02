@@ -19,6 +19,7 @@
 #include "GNode.h"
 
 #include "Core.h"
+#include "FlowBuilder.h"
 
 class Model
 {
@@ -31,13 +32,8 @@ public:
 	void setBatchsize(size_t newSize) { batchsize = newSize; }
 
 protected:
-	virtual void forward() {
-		// 示例，未来这是纯虚
-		addLinear("123", 1, 2); // 最好在构造函数里
-		auto x = makeInput("x");
-		auto y = getLayer("123")->forward(x);
-		addOutput(y, "y");
-	}
+	virtual void forward() = 0;
+	virtual void declear(FlowBuilder& builder) = 0;
 public:
 	GPointer makeInput(const QString& name) {
 		auto obj = makeShared<VariableNode>(name);
@@ -106,18 +102,30 @@ public:
 			throw std::runtime_error("layer already exists: " + name.toStdString());
 		return iter.value();
 	}
-    void predict() {
-		// TODO:
-		// 如果需要编译，build()
-		// 1.加载一次数据，调用解释器的设置接口(具体逻辑要看后面循环构造怎么做)
-		// 2.选择仅前向，执行
-    }
-    void train() {
-		build();
-		core.run();
-    }
 	QPair<Graph, QHash<QString, GPointer>> getGraphData() {
 		return qMakePair<Graph, QHash<QString, GPointer>>(graph, layers);
+	}
+	void run() {
+		// 建图
+		buildGraph();
+		// 校验
+		validCheck();
+		fillDefaultLossWithCheck();
+		GraphDataConfig config;
+		config.graph = graph;
+		config.lossConfig = lossConfig;
+		config.ops = layers;
+		config.optimizerName = optimizerName;
+		config.portNameList = dataSet.keys();
+		FlowBuilder builder(config);
+		declear(builder);
+		// 初始化Core
+		auto validsize = validRatioAndGetValidsize();
+		core.setData(dataSet, validsize, batchsize);
+		core.setAst(builder.integrate());
+		core.setObserver(builder.getObserves());
+		core.compile();
+		core.run();
 	}
 private:
 	void buildGraph() {
@@ -126,77 +134,39 @@ private:
 			isBuilded = true;
 		}
 	}
-	void build() {
-		// 建图
-		buildGraph();
-		// 校验(数据名称绑定, 损失函数绑定, 缺失的用defaultLoss补充, 没有默认值就报错)
-		validCheck();
-		fillDefaultLossWithCheck();
-		auto validsize = validRatioAndGetValidsize();
-		createHook();
-		setObserveFunc();
-		// 初始化Core
-		core.setData({ graph, layers }, optimizerName, lossConfig, dataSet, epochs, dataSet.keys(), validsize, batchsize, hooks);
-		// 编译
-		core.compile();
-	}
-	void setObserveFunc() {
-		auto func = [](const QHash<QString, pointer>& observeList) -> void {
-			// for loss
-			for (auto iter = observeList.begin(); iter != observeList.end(); ++iter) {
-				auto& name = iter.key();
-				if (naming::isLoss(name)) {
-					double value = iter.value()->getValue().toDouble();
-					auto batchcntiter = observeList.find("batch_cnt");
-					assert(batchcntiter.value()->getType() == MType::Int);
-					int batch_cnt = batchcntiter.value()->getValue().toInt();
-					value /= batch_cnt;
-					QString info = QString("loss: %1").arg(value);
-					std::cout << info.toStdString() << std::endl;
-					std::cout << "batch_cnt: " << batch_cnt << std::endl;
-				}
-				else if (naming::isReal(name)) {
-					auto rawname = name.chopped(5);
-					auto predobj = observeList[rawname];
-					assert(predobj->getType() == MType::Matrix);
-					Matrix pred = predobj->asMatrix();
-					Matrix real = iter.value()->asMatrix();
-
-					bool* result = launchOneHotAndCompare(pred.data_gpu(), real.data_gpu(), real.rows(), real.cols());
-					int cnt = 0;
-					for (int i = 0; i < real.rows(); i++)
-						if (result[i]) cnt++;
-					QString info = QString("acc: %1").arg((double)cnt / real.rows());
-					std::cout << info.toStdString() << std::endl;
-					delete[] result;
-				}
-			}
-			};
-		core.setObserver(func);
-	}
-	void createHook() {
-		defaultHook();
-		QVector<APointer> phase1list;
-		auto batchcntadd = makeShared<Binary>(BinaryOp::ADD, makeShared<VariableANode>("batch_cnt"), makeShared<IntANode>(1));
-		auto batchCntAssign = Parser::makeOneLeftAssign("batch_cnt", batchcntadd);
-		phase1list.append(batchCntAssign);
-		hooks[InsertPoint::PHASE1_END] = makeShared<BlockANode>(std::move(phase1list));
-		QVector<APointer> statements;
-		auto batchCntAssign1 = Parser::makeOneLeftAssign("batch_cnt", makeShared<IntANode>(0));
-		statements.append(batchCntAssign1);
-		hooks[InsertPoint::BODY_HEAD] = makeShared<BlockANode>(std::move(statements));
-		QVector<APointer> lookblock;
-		QStringList list{ naming::loss("y"), "batch_cnt"};
-		lookblock.append(Parser::makeObservePoint(list));
-		hooks[InsertPoint::BODY_END] = makeShared<BlockANode>(std::move(lookblock));
-	}
-	void defaultHook() {
-		const QMetaEnum me = QMetaEnum::fromType<InsertPoint>();
-		for (int i = 0; i < me.keyCount(); ++i) {
-			auto iter = static_cast<InsertPoint>(me.value(i));
-			hooks[iter] = makeShared<BlockANode>();
-		}
-	}
+	//void setObserveFunc() {
+	//	auto func = [](const QHash<QString, pointer>& observeList) -> void {
+	//		// for loss
+	//		for (auto iter = observeList.begin(); iter != observeList.end(); ++iter) {
+	//			auto& name = iter.key();
+	//			if (naming::isLoss(name)) {
+	//				double value = iter.value()->getValue().toDouble();
+	//				auto batchcntiter = observeList.find("batch_cnt");
+	//				assert(batchcntiter.value()->getType() == MType::Int);
+	//				int batch_cnt = batchcntiter.value()->getValue().toInt();
+	//				value /= batch_cnt;
+	//				QString info = QString("loss: %1").arg(value);
+	//				std::cout << info.toStdString() << std::endl;
+	//				std::cout << "batch_cnt: " << batch_cnt << std::endl;
+	//			}
+	//			else if (naming::isReal(name)) {
+	//				auto rawname = "!" + naming::getBasename(name);
+	//				auto predobj = observeList[rawname];
+	//				assert(predobj->getType() == MType::Matrix);
+	//				Matrix pred = predobj->asMatrix();
+	//				Matrix real = iter.value()->asMatrix();
+	//				bool* result = launchOneHotAndCompare(pred.data_gpu(), real.data_gpu(), real.rows(), real.cols());
+	//				int cnt = 0;
+	//				for (int i = 0; i < real.rows(); i++)
+	//					if (result[i]) cnt++;
+	//				QString info = QString("acc: %1").arg((double)cnt / real.rows());
+	//				std::cout << info.toStdString() << std::endl;
+	//				delete[] result;
+	//			}
+	//		}
+	//		};
+	//	core.setObserver(func);
+	//}
 	size_t validRatioAndGetValidsize() {
 		if (ratio < 0 || ratio > 1)
 			throw std::runtime_error(QString("invalid radio: %1").arg(ratio).toStdString());
@@ -256,7 +226,6 @@ private:
 	bool isBuilded;
 	size_t epochs;
 	double ratio;
-	QHash<InsertPoint, Parser::APointer> hooks;
 };
 /*
 // 使用者代码示例
@@ -282,8 +251,6 @@ int main() {
 	model.bindOutputTarget("y", y_data);
 	model.setLossFunction("MSE");
 	model.setOptimizer("Adam");
-
-	model.train();
 
 }
 */
