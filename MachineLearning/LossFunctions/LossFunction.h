@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cuda_bridge.h"
-#include "TypeDefine.h"
+#include "Matrix.h"
 
 class LossFunction
 {

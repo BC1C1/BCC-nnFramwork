@@ -4,7 +4,7 @@
 #include "Utils.h"
 #include "vector"
 #include "cmath"
-#include "TypeDefine.h"
+#include "Matrix.h"
 
 // with softmax
 class CrossEntropyLoss : public LossFunction

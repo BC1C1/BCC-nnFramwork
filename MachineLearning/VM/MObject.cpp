@@ -104,16 +104,18 @@ pointer Environment::getObject(const QString& name) {
 	if (iter != vars.end())
 		ret = iter.value();
 	// 2.递归找父环境
-	auto currEnvir = parentEnvironment;
-	while (currEnvir) {
-		auto envirObj = (Environment*)(currEnvir.get());
-		auto& pvars = envirObj->vars;
-		auto iter = pvars.find(name);
-		if (iter != pvars.end()) {
-			ret = iter.value();
-			break;
+	else {
+		auto currEnvir = parentEnvironment;
+		while (currEnvir) {
+			auto envirObj = (Environment*)(currEnvir.get());
+			auto& pvars = envirObj->vars;
+			auto iter = pvars.find(name);
+			if (iter != pvars.end()) {
+				ret = iter.value();
+				break;
+			}
+			currEnvir = envirObj->parentEnvironment;
 		}
-		currEnvir = envirObj->parentEnvironment;
 	}
 	assert(ret != nullptr);
 	return ret;
@@ -260,7 +262,7 @@ void OptimizerObject::addLayer(pointer op)
 
 DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset)
 	: MObject(MType::Dataset), validsize(validsize), batchsize(batchsize),
-	randomlist(nullptr), batchptr(validsize)
+	randomlist(nullptr), batchptr(validsize), validptr(0)
 {
 	assert(dataset->getType() == MType::Dict);
 	this->dataset = qSharedPointerCast<DictObject>(dataset);
@@ -288,28 +290,48 @@ pointer DatasetObject::__getattribute__(const QString& attrName)
 	if (attrName == "next_batch") {
 		return getNextBatchSet();
 	}
-	if (attrName == "valid_set") {
-		return getValidSet();
+	if (attrName == "next_valid_batch") {
+		return getNextValidBatch();
+	}
+	if (attrName == "next_test_batch") {
+		return getNextValidBatch();
 	}
 	if (attrName == "reset_batch") {
 		resetBatchPtr();
 		return makeShared<NoneObject>();
 	}
+	if (attrName == "reset_valid_batch") {
+		resetValidPtr();
+		return makeShared<NoneObject>();
+	}
+	if (attrName == "reset_test_batch") {
+		resetValidPtr();
+		return makeShared<NoneObject>();
+	}
+	if (attrName == "as_test") {
+		asTest();
+		return makeShared<NoneObject>();
+	}
 	throw std::runtime_error(QString("Error: Attribute %1 does not exist").arg(attrName).toStdString());
 }
 
-pointer DatasetObject::getValidSet()
+pointer DatasetObject::getNextValidBatch()
 {
 	// 不做校验，validsize总是小，model层只能控制百分比
-	assert(validsize <= N);
-	QHash<pointer, pointer> result_container;
+	if (validptr >= validsize)
+		return makeShared<NoneObject>();
 	auto& container = dataset->data();
+	size_t* beginidx = randomlist + validptr;
+	auto nextBatchPtr = validptr + batchsize;
+	nextBatchPtr = std::min(nextBatchPtr, validsize);
+	auto newsize = nextBatchPtr - validptr;
+	QHash<pointer, pointer> result_container;
 	for (auto iter = container.begin(); iter != container.end(); ++iter) {
 		assert(iter.value()->getType() == MType::Matrix);
-		auto matrixObj = (MatrixObject*)(iter.value().get());
-		auto outputData = matrixObj->matrix_ptr()->sliceRowsByIndex(randomlist, validsize);
-		result_container[iter.key()] = makeShared<MatrixObject>(outputData);
+		auto matrix = iter.value()->asMatrix().sliceRowsByIndex(beginidx, newsize);
+		result_container[iter.key()] = makeShared<MatrixObject>(matrix);
 	}
+	validptr = nextBatchPtr;
 	return makeShared<DictObject>(std::move(result_container));
 }
 
@@ -336,6 +358,16 @@ pointer DatasetObject::getNextBatchSet()
 void DatasetObject::resetBatchPtr()
 {
 	batchptr = validsize;
+}
+
+void DatasetObject::resetValidPtr()
+{
+	validptr = 0;
+}
+
+void DatasetObject::asTest()
+{
+	validsize = N;
 }
 
 pointer BoolObject::__ne__(const pointer& right) const

@@ -1,14 +1,14 @@
 #pragma once
 
 #include "Utils.h"
-#include "TypeDefine.h"
-#include "AstNode.h"
+#include "Matrix.h"
 #include "Operator.h"
 #include "LossFunction.h"
 #include "MSELoss.h"
 #include "CrossEntropyLoss.h"
 #include "SGD.h"
 #include "Optimizer.h"
+#include "qvariant.h"
 
 enum class MType {
 	Matrix, List, Int, String, Operator, Environment, None, LossFunction, Float, Bool,
@@ -19,6 +19,7 @@ class MObject
 {
 public:
 	using pointer = QSharedPointer<MObject>;
+	using StringIntHash = QHash<QString, int>;
 public:
 	MObject(MType type) : type(type) {}
 	MType getType() { return type; }
@@ -26,6 +27,9 @@ public:
 public:
 	virtual QVariant getValue() const {
 		throw std::runtime_error("the \"getValue\" hasn't been implemented");
+	}
+	virtual void setValue(QVariant& data) {
+		throw std::runtime_error("the \"setValue\" hasn't been implemented");
 	}
 public:
 	virtual pointer __iadd__(const pointer& other) {
@@ -81,6 +85,7 @@ class IntObject : public MObject
 public:
 	IntObject(int value) : MObject(MType::Int), value(value) {}
 	virtual QVariant getValue() const override { return value; }
+	virtual void setValue(QVariant& value) { this->value = value.toInt(); }
 	virtual pointer __add__(const pointer& right) const override;
 	virtual pointer __ne__(const pointer& right) const override;
 private:
@@ -125,6 +130,9 @@ class MatrixObject : public MObject
 public:
 	MatrixObject(size_t row, size_t col) : MObject(MType::Matrix), data(row, col) {}
 	MatrixObject(const Matrix& m) : MObject(MType::Matrix), data(m) {}
+	virtual void setValue(QVariant& data) override {
+		this->data = data.value<Matrix>();
+	}
 	float* data_gpu() const {
 		return data.data_gpu();
 	}
@@ -161,16 +169,20 @@ public:
 	virtual ~DatasetObject();
 public:
 	virtual pointer __getattribute__(const QString& attrName) override;
+	void asTest();
 private:
-	pointer getValidSet();
+	pointer getNextValidBatch();
 	pointer getNextBatchSet();
 	void resetBatchPtr();
+	void resetValidPtr();
+
 private:
 	QSharedPointer<DictObject> dataset;
 	size_t N;
 	size_t validsize, batchsize;
 	size_t* randomlist;
 	size_t batchptr;
+	size_t validptr;
 };
 
 class ListObject : public MObject
@@ -269,3 +281,5 @@ inline bool operator==(const QSharedPointer<MObject>& lhs, const QSharedPointer<
 	if (!lhs || !rhs) return !lhs && !rhs;
 	return lhs->__eq__(rhs)->getValue().toBool();
 }
+
+

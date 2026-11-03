@@ -1,6 +1,5 @@
 #pragma once
 #include <QSharedPointer>
-#include "GNode.h"
 #include "Utils.h"
 #include "qvariant.h"
 #include "qhash.h"
@@ -54,18 +53,18 @@ public:
 
 class InsertPointANode : public ANode {
 public:
-	InsertPointANode(const QString& point);
+	InsertPointANode(int point);
 	virtual QJsonObject toJson() const override;
-	QString point;
+	int point;
 };
 
 class TemplateBlockANode : public ANode {
 public:
-	TemplateBlockANode(APointer block, QSharedPointer<QHash<QString, APointer>>);
+	TemplateBlockANode(APointer block, QSharedPointer<QHash<int, APointer>>);
 	virtual QJsonObject toJson() const override;
 	virtual QVector<APointer> expand() override;
 	APointer block;
-	QSharedPointer<QHash<QString, APointer>> hooks;
+	QSharedPointer<QHash<int, APointer>> hooks;
 };
 
 class InitOrAccumulateANode : public ANode {
@@ -267,13 +266,180 @@ struct AstList
 	APointer update;
 };
 
+template <class E>
 struct TemplateHandle
 {
 	using APointer = QSharedPointer<ANode>;
 public:
 	APointer block;
-	QSharedPointer<QHash<QString, APointer>> hooks;
-	void on(const QString& name, APointer node) {
-		(*hooks)[name] = node;
+	QSharedPointer<QHash<int, APointer>> hooks;
+	template <class E, class... Stmts>
+	void on(E key, Stmts&&... s) {
+		static_assert(std::is_enum_v<E>, "hook key must be an enum");
+		(*hooks)[int(key)] = makeBlock({ std::forward<Stmts>(s)... });
 	}
 };
+
+namespace ast {
+	using APointer = ANode::APointer;
+	using HookTypePtr = QSharedPointer<QHash<int, APointer>>;
+
+	static APointer makeInt(int v);
+	inline APointer makeFloat(double v);
+	inline APointer makeString(const QString& s);
+	inline APointer makeNone();
+	inline APointer makeVar(const QString& name);
+	inline APointer makeTrashVar();
+	inline APointer makeDatasetVar();
+	inline APointer makeTestsetVar();
+	inline APointer makeBatchDictVar();
+	inline QString getBatchDictName();
+	inline QString getDatasetName();
+	inline QString getTestsetName();
+	inline QString getTrashName();
+	inline APointer makeBinary(BinaryOp op, APointer l, APointer r);
+	inline APointer makeIndex(APointer caller, APointer key);
+
+	inline APointer makeBlock(QVector<APointer>&& stmts = {});
+	inline APointer makeTemplateBlock(QVector<APointer>&& stmts, HookTypePtr hook);
+	inline APointer makeWhile(APointer cond, APointer body);
+	inline APointer makeFor(APointer init, APointer body);
+	inline APointer makeAssign(const QString& name, APointer right);
+	inline APointer makeAssign(const QVector<QString>& name, APointer right);
+	inline APointer makeAttr_fast(const QString& caller, const QString& attr);
+	inline APointer makeAttr(APointer caller, const QString& attr);
+	inline APointer makeToUndefine(const QString& name);
+
+
+	inline APointer makeInt(int v)
+	{
+		return makeShared<IntANode>(v);
+	}
+
+	inline APointer makeFloat(double v)
+	{
+		return makeShared<FloatANode>(v);
+	}
+
+	inline APointer makeString(const QString& s)
+	{
+		return makeShared<StringANode>(s);
+	}
+
+	inline APointer makeNone()
+	{
+		return makeShared<NoneANode>();
+	}
+
+	inline APointer makeVar(const QString& name)
+	{
+		return makeShared<VariableANode>(name);
+	}
+
+	inline APointer makeTrashVar()
+	{
+		return makeVar(getTrashName());
+	}
+
+	inline APointer makeDatasetVar()
+	{
+		return makeVar(getDatasetName());
+	}
+
+	inline APointer makeTestsetVar()
+	{
+		return makeVar(getTestsetName());
+	}
+
+	inline APointer makeBatchDictVar()
+	{
+		return makeVar(getBatchDictName());
+	}
+
+	inline QString getBatchDictName()
+	{
+		return "!batch_dict";
+	}
+
+	inline QString getDatasetName()
+	{
+		return "!dataset";
+	}
+
+	inline QString getTestsetName()
+	{
+		return "!testdataset";
+	}
+
+	inline QString getTrashName()
+	{
+		return "!trash";
+	}
+
+	inline APointer makeBinary(BinaryOp op, APointer l, APointer r)
+	{
+		return makeShared<Binary>(op, l, r);
+	}
+
+	inline APointer makeIndex(APointer caller, APointer key)
+	{
+		return makeShared<IndexANode>(caller, key);
+	}
+
+	inline APointer makeBlock(QVector<APointer>&& stmts)
+	{
+		return makeShared<BlockANode>(std::move(stmts));
+	}
+
+	inline APointer makeTemplateBlock(QVector<APointer>&& stmts, HookTypePtr hook)
+	{
+		auto block = makeShared<BlockANode>(std::move(stmts));
+		return makeShared<TemplateBlockANode>(block, hook);
+	}
+
+	inline APointer makeWhile(APointer cond, APointer body)
+	{
+		return makeShared<WhileANode>(cond, body);
+	}
+
+	inline APointer makeFor(APointer init, APointer body)
+	{
+		if (init->type == ANodeType::Block || init->type == ANodeType::TemplateBlock)
+			return makeShared<ForANode>(init, body);
+		QVector<APointer> temp = init->expand();
+		auto block = makeShared<BlockANode>(std::move(temp));
+		return makeShared<ForANode>(block, body);
+	}
+
+	inline APointer makeAssign(const QString& name, APointer right)
+	{
+		auto left = makeShared<ListANode>(QVector<APointer>{makeShared<VariableANode>(name)});
+		return makeShared<AssignmentANode>(left, right, false);
+	}
+
+	inline APointer makeAssign(const QVector<QString>& name, APointer right)
+	{
+		QVector<APointer> objs;
+		for (const auto& n : name) {
+			objs.append(makeVar(n));
+		}
+		auto listobj = makeShared<ListANode>(std::move(objs));
+		return makeShared<AssignmentANode>(listobj, right, true);
+	}
+
+	inline APointer makeAttr_fast(const QString& caller, const QString& attr)
+	{
+		return makeShared<AttributeANode>(makeShared<VariableANode>(caller), attr);
+	}
+
+	inline APointer makeAttr(APointer caller, const QString& attr)
+	{
+		return makeShared<AttributeANode>(caller, attr);
+	}
+
+	inline APointer makeToUndefine(const QString& name)
+	{
+		return makeShared<ToUndefineANode>(name);
+	}
+
+}

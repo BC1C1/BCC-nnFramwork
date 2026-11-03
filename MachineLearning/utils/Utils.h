@@ -15,7 +15,7 @@ namespace naming {
         enum class Suffix {
             Grad, Loss, Real, None
         };
-        QString suffixText(Suffix suffix) {
+        QString suffixText(Suffix suffix) const {
             switch (suffix)
             {
             case naming::NameBuilder::Suffix::Grad: return "_@grad";
@@ -32,10 +32,10 @@ namespace naming {
             static NameBuilder builder;
             return builder;
         }
-        QString internel(const QString& basename, Suffix suffix = Suffix::None) {
+        QString internal(const QString& basename, Suffix suffix = Suffix::None) {
             return QString("!%1%2").arg(basename).arg(suffixText(suffix));
         }
-        bool endWith(const QString& name, Suffix suffix) {
+        bool endWith(const QString& name, Suffix suffix) const {
             switch (suffix)
             {
             case naming::NameBuilder::Suffix::Grad: 
@@ -54,10 +54,10 @@ namespace naming {
                 break;
             }
         }
-        bool isInner(const QString& name) {
+        bool isInner(const QString& name) const {
             return name.startsWith("!");
         }
-        QString getBaseName(const QString& name) {
+        QString getBaseName(const QString& name) const {
             if (!isInner(name))
                 throw std::runtime_error("no inner name no basename"); // or return name
             if (endWith(name, Suffix::None)) {
@@ -72,7 +72,7 @@ namespace naming {
                 return ret;
             }
         }
-        bool isValid(const QString& name) {
+        bool isValid(const QString& name) const {
             if (name.contains("!") || name.contains("@")) return false;
             return true;
         }
@@ -82,43 +82,43 @@ namespace naming {
         NameBuilder(const NameBuilder& other) = delete;
     };
     using Suffix = NameBuilder::Suffix;
-    static QString internel(const QString& basename, NameBuilder::Suffix suffix) {
-        return NameBuilder::instance().internel(basename, suffix);
+    inline QString internel(const QString& basename, NameBuilder::Suffix suffix) {
+        return NameBuilder::instance().internal(basename, suffix);
     }
-    static bool endWith(const QString& name, Suffix suffix) {
+    inline bool endWith(const QString& name, Suffix suffix) {
         return NameBuilder::instance().endWith(name, suffix);
     }
-    static bool isInner(const QString& name) {
+    inline bool isInner(const QString& name) {
         return NameBuilder::instance().isInner(name);
     }
-    static QString getBasename(const QString& name) {
+    inline QString getBasename(const QString& name) {
         return NameBuilder::instance().getBaseName(name);
     }
-    static bool isValid(const QString& name) {
+    inline bool isValid(const QString& name) {
         return NameBuilder::instance().isValid(name);
     }
-    static QString grad(const QString& basename) {
+    inline QString grad(const QString& basename) {
         return internel(basename, NameBuilder::Suffix::Grad);
     }
-    static QString loss(const QString& basename) {
+    inline QString loss(const QString& basename) {
         return internel(basename, NameBuilder::Suffix::Loss);
     }
-    static QString real(const QString& basename) {
+    inline QString real(const QString& basename) {
         return internel(basename, NameBuilder::Suffix::Real);
     }
-    static QString none(const QString& basename) {
+    inline QString none(const QString& basename) {
         return internel(basename, NameBuilder::Suffix::None);
     }
-    static bool isGrad(const QString& name) {
+    inline bool isGrad(const QString& name) {
         return endWith(name, Suffix::Grad) && isInner(name);
     }
-    static bool isLoss(const QString& name) {
+    inline bool isLoss(const QString& name) {
         return endWith(name, Suffix::Loss) && isInner(name);
     }
-    static bool isReal(const QString& name) {
+    inline bool isReal(const QString& name) {
         return endWith(name, Suffix::Real) && isInner(name);
     }
-    static bool isNone(const QString& name) {
+    inline bool isNone(const QString& name) {
         return endWith(name, Suffix::None) && isInner(name);
     }
 }

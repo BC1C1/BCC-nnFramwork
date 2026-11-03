@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TypeDefine.h"
+#include "Matrix.h"
 #include "SuperParam.h"
 #include <qdir.h>
 #include <qfile.h>

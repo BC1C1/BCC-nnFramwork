@@ -1,4 +1,180 @@
 #include "Model.h"
 
+Model::Model() : batchsize(16), isBuilded(false), ratio(0.2) {}
 
+void Model::setOptimizer(const QString& optimizerName) { this->optimizerName = optimizerName; }
 
+void Model::setBatchsize(size_t newSize) { batchsize = newSize; }
+
+GPointer Model::makeInput(const QString& name) {
+	auto obj = makeShared<VariableNode>(name);
+	graph.inputs.insert(obj);
+	return obj;
+}
+
+void Model::addOutput(GPointer var, const QString& name) {
+	var->setName(name);
+	graph.outputs.insert(var);
+}
+
+void Model::bindInput(const QString& inputName, const Matrix& inputData) {
+	dataSet[inputName] = inputData;
+}
+
+void Model::bindInputTest(const QString& inputName, const Matrix& inputData)
+{
+	testset[inputName] = inputData;
+}
+
+void Model::bindOutputTarget(const QString& outputName, const Matrix& outputData) {
+	dataSet[naming::real(outputName)] = outputData;
+}
+
+void Model::bindOutputTest(const QString& outputName, const Matrix& outputData)
+{
+	testset[naming::real(outputName)] = outputData;
+}
+
+void Model::bindOutputLoss(const QString& outputName, const QString& lossName) {
+	lossConfig[outputName] = lossName;
+}
+
+void Model::setLossFunction(const QString& lossName) {
+	defaultLoss = lossName;
+}
+
+void Model::setValidRadio(double ratio) {
+	this->ratio = ratio;
+}
+
+void Model::addLinear(const QString& name, size_t I, size_t O) {
+	auto obj = makeShared<LinearOperatorNode>(I, O);
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
+void Model::addReLU(const QString& name) {
+	auto obj = makeShared<ReluOperatorNode>();
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
+void Model::addConv2D(const QString name, size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding) {
+	auto obj = makeShared<Conv2DOperatorNode>(H, W, I, O, K, stride, padding);
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
+void Model::addMaxPool2D(const QString name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding) {
+	auto obj = makeShared<MaxPool2DOperatorNode>(H, W, C, K, stride, padding);
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
+GPointer Model::getLayer(const QString& name) {
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		throw std::runtime_error("layer already exists: " + name.toStdString());
+	return iter.value();
+}
+
+QPair<Graph, QHash<QString, GPointer>> Model::getGraphData() {
+	return qMakePair<Graph, QHash<QString, GPointer>>(graph, layers);
+}
+
+void Model::run() {
+	// 建图
+	buildGraph();
+	// 校验
+	validCheck();
+	fillDefaultLossWithCheck();
+	GraphDataConfig config;
+	config.graph = graph;
+	config.lossConfig = lossConfig;
+	config.ops = layers;
+	config.optimizerName = optimizerName;
+	config.portNameList = dataSet.keys();
+	FlowBuilder builder(config);
+	declare(builder);
+	// 初始化Core
+	auto validsize = validRatioAndGetValidsize();
+	core.setData(dataSet, validsize, batchsize, testset);
+	core.setAst(builder.integrate());
+	core.setObserver(builder.getObserves());
+	core.compile();
+	core.run();
+}
+
+void Model::buildGraph() {
+	if (!isBuilded) {
+		forward();
+		isBuilded = true;
+	}
+}
+
+size_t Model::validRatioAndGetValidsize() {
+	if (ratio < 0 || ratio > 1)
+		throw std::runtime_error(QString("invalid radio: %1").arg(ratio).toStdString());
+	size_t N = dataSet.values()[0].rows();
+	return (size_t)(N * ratio);
+}
+
+void Model::validCheck() {
+	// input和output内不能重复
+	QSet<QString> ports;
+	for (const auto& ou : graph.outputs) {
+		ports.insert(naming::real(ou->getName()));
+	}
+	for (const auto& in : graph.inputs) {
+		auto name = in->getName();
+		if (ports.contains(name))
+			throw std::runtime_error("name is duplicated");
+		ports.insert(name);
+	}
+	if (ports.size() != dataSet.size()) {
+		throw std::runtime_error("duplicate within outputs or extra key in dataset");
+	}
+	// check size of dataset
+	if (graph.inputs.size() + graph.outputs.size() != dataSet.size()) {
+		throw std::runtime_error("Output quantity dismatch");
+	}
+	// 每一个port都要在dataset的key上找到，相互已经不重复，其实ports刚好收集了所有name
+	for (const auto& name : ports) {
+		if (!dataSet.contains(name)) {
+			throw std::runtime_error("no data for" + name.toStdString());
+		}
+	}
+	// 如果走到这里，加上前面的数量检查，说明没有错乱名（否则一定有正确的输入或者输出没有数据），那就OK了
+	if (testset.size() != dataSet.size())
+		throw std::runtime_error("testset must have same keys as dataset");
+	for (auto iter = dataSet.begin(); iter != dataSet.end(); ++iter) {
+		if (!testset.contains(iter.key()))
+			throw std::runtime_error("no data for port: " + iter.key().toStdString());
+	}
+}
+
+void Model::fillDefaultLossWithCheck() {
+	for (const auto& out : graph.outputs) {
+		auto name = out->getName();
+		if (!lossConfig.contains(name)) {
+			if (defaultLoss.isEmpty())
+				throw std::runtime_error("no default loss");
+			lossConfig[name] = defaultLoss;
+		}
+	}
+	if (lossConfig.size() != graph.outputs.size())
+		throw std::runtime_error("there is a lossConfig key not in outputs");
+	// 如果有错乱名那么lossConfig.size() > output.size()
+}

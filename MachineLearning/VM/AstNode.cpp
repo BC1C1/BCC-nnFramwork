@@ -350,7 +350,7 @@ QJsonObject StringANode::toJson() const
 	return ret;
 }
 
-InsertPointANode::InsertPointANode(const QString& point) : ANode(ANodeType::InsertPoint), point(point)
+InsertPointANode::InsertPointANode(int point) : ANode(ANodeType::InsertPoint), point(point)
 {
 }
 
@@ -362,7 +362,7 @@ QJsonObject InsertPointANode::toJson() const
 	return ret;
 }
 
-TemplateBlockANode::TemplateBlockANode(APointer block, QSharedPointer<QHash<QString, APointer>> hooks)
+TemplateBlockANode::TemplateBlockANode(APointer block, QSharedPointer<QHash<int, APointer>> hooks)
 	: ANode(ANodeType::TemplateBlock), block(block), hooks(hooks)
 {
 }
@@ -381,10 +381,10 @@ QVector<APointer> TemplateBlockANode::expand()
 	assert(block->type == ANodeType::Block);
 	for (auto s : ((BlockANode*)(block.get()))->statements) {
 		if (s->type == ANodeType::InsertPoint) {
-			QString& name = ((InsertPointANode*)(s.get()))->point;
-			auto iter = (*hooks).find(name);
+			int point = ((InsertPointANode*)(s.get()))->point;
+			auto iter = (*hooks).find(point);
 			if (iter == (*hooks).end()) {
-				QString errmsg = QString("invalid insert point, no name: %1").arg(name);
+				QString errmsg = QString("invalid insert point, no name: %1").arg(point);
 				throw std::runtime_error(errmsg.toStdString());
 			}
 			ret.append(iter.value()->expand());
@@ -422,3 +422,4 @@ QJsonObject FloatANode::toJson() const
 	ret["value"] = value;
 	return ret;
 }
+

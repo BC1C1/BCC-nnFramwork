@@ -147,7 +147,12 @@ QVector<APointer> Parser::parseLoss(bool isForward)
 QVector<APointer> Parser::parseAllDefines() {
 	QVector<APointer> statements; // 收集所有语句
 	// 1.收集所有定义
-	for (const auto& op : ops) {
+	auto opsList = ops.values();
+	std::sort(opsList.begin(), opsList.end(),
+		[](const GPointer& a, const GPointer& b) {
+			return a->getName() < b->getName();
+		});
+	for (const auto& op : opsList) {
 		auto type = op->getType();
 		switch (type)
 		{

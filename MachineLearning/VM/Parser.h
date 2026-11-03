@@ -6,6 +6,7 @@
 #include "qhash.h"
 #include "qset.h"
 #include "qstack.h"
+#include "GNode.h"
 
 class Parser
 {

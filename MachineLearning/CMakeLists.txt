@@ -1,6 +1,8 @@
 find_package(Qt5 REQUIRED COMPONENTS Core)
 set(CMAKE_AUTOMOC ON)
 add_executable(MachineLearning
+VM/Expr.h
+VM/Ref.h
 VM/FlowBuilder.h
 VM/FlowBuilder.cpp
 VM/Core.h
@@ -39,6 +41,7 @@ Dao/DataReader_CIFAR.h
 Dao/DataReader_CIFAR.cpp
 utils/Utils.cpp
 utils/Utils.h
+utils/Matrix.h
 src/main.cpp
 )
 

@@ -1,0 +1,39 @@
+#include "Core.h"
+
+Core::Core() :isCompile(false) {}
+
+void Core::setData(const QHash<QString, Matrix>& dataSet, 
+	size_t validsize, size_t batchsize, const QHash<QString, Matrix>& testset) {
+	interpreter.setDataSet(dataSet, validsize, batchsize, testset);
+}
+
+void Core::setAst(APointer ast) { this->ast = ast; }
+
+void Core::setObserver(const QHash<QString, Interpreter::ObserveFunction>& func) {
+	interpreter.setObserveFunction(func);
+}
+
+void Core::compile() {
+	clearAll();
+	compiler.setAST(ast);
+	compiler.compileAST();
+	isCompile = true;
+#ifdef MODEL_DEBUG
+	ast->print();
+	for (const auto& code : compiler.getCodes()) {
+		std::cout << code.toString().toStdString() << std::endl;
+	}
+#endif
+}
+
+void Core::clearAll() {
+	compiler.clear();
+	interpreter.clear();
+	isCompile = false;
+}
+
+void Core::run() {
+	if (!isCompile) compile();
+	interpreter.setCode(compiler.getCodes());
+	interpreter.run();
+}
