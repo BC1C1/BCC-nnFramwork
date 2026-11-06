@@ -248,6 +248,26 @@ OptimizerObject::OptimizerObject(const QString& optimizerName) : MObject(MType::
 	}
 }
 
+void OptimizerObject::__setattribute__(const QString& name, const pointer& obj)
+{
+	if (name == "learning_rate") {
+		optimizer->setLearningRate(obj->asDouble());
+	}
+	else {
+		throw std::runtime_error("no attribute: " + name.toStdString() + "in optimizer");
+	}
+}
+
+pointer OptimizerObject::__getattribute__(const QString& name)
+{
+	if (name == "learning_rate") {
+		return makeShared<FloatObject>(optimizer->getLR());
+	}
+	else {
+		throw std::runtime_error("no attribute: " + name.toStdString() + "in optimizer");
+	}
+}
+
 void OptimizerObject::__update__()
 {
 	optimizer->step();
@@ -425,6 +445,11 @@ DictObject::DictObject(QHash<pointer, pointer>&& other) : MObject(MType::Dict), 
 {
 }
 
+DictObject::DictObject(const QHash<pointer, pointer>& other)
+	: MObject(MType::Dict), hashtable(other)
+{
+}
+
 pointer DictObject::__getitem__(const pointer& index) const
 {
 	auto iter = hashtable.find(index);
@@ -464,69 +489,61 @@ pointer StringObject::__eq__(const pointer& r) const
 
 pointer IntObject::__add__(const pointer& right) const
 {
-	auto type = right->getType();
-	switch (type)
-	{
-	case MType::Int: {
-		return makeShared<IntObject>(value + right->getValue().toInt());
-	}
-	default: {
-		throw std::runtime_error("the \"__add__\" hasn't been implemented");
-		break;
-	}
-	}
-	return nullptr;
+	return makeShared<IntObject>(value + right->asInt());
 }
 
 pointer IntObject::__ne__(const pointer& right) const
 {
-	auto type = right->getType();
-	switch (type)
-	{
-	case MType::Int: {
-		return makeShared<BoolObject>(value != right->getValue().toInt());
-		break;
-	}
-	default: {
-		throw std::runtime_error("the \"__ne__\" hasn't been implemented");
-		break;
-	}
-	}
-	return nullptr;
+	return makeShared<BoolObject>(value != right->asInt());
+}
+
+pointer IntObject::__gt__(const pointer& right) const
+{
+	return makeShared<BoolObject>(asDouble() > right->asDouble());
+}
+
+int IntObject::asInt() const
+{
+	return value;
+}
+
+double IntObject::asDouble() const
+{
+	return value;
+}
+
+void FloatObject::setValue(QVariant& v) 
+{ 
+	value = v.toDouble(); 
 }
 
 pointer FloatObject::__iadd__(const pointer& right)
 {
-	auto type = right->getType();
-	switch (type)
-	{
-	case MType::Float: {
-		value += right->getValue().toDouble();
-		return makeShared<NoneObject>();
-		break;
-	}
-	default: {
-		throw std::runtime_error("the \"__iadd__\" hasn't been implemented");
-		break;
-	}
-	}
-	return nullptr;
+	value += right->asDouble();
+	return makeShared<NoneObject>();
 }
 
 pointer FloatObject::__add__(const pointer& right) const
 {
-	auto type = right->getType();
-	switch (type)
-	{
-	case MType::Float: {
-		auto value = this->value + right->getValue().toDouble();
-		return makeShared<FloatObject>(value);
-		break;
-	}
-	default: {
-		throw std::runtime_error("the \"__add__\" hasn't been implemented");
-		break;
-	}
-	}
-	return nullptr;
+	return makeShared<FloatObject>(value + right->asDouble());
+}
+
+pointer FloatObject::__mul__(const pointer& right) const
+{
+	return makeShared<FloatObject>(value * right->asDouble());
+}
+
+pointer FloatObject::__gt__(const pointer& right) const
+{
+	return makeShared<BoolObject>(asDouble() > right->asDouble());
+}
+
+double FloatObject::asDouble() const
+{
+	return value;
+}
+
+int FloatObject::asInt() const
+{
+	return (int)value;
 }

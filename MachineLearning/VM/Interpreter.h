@@ -61,6 +61,7 @@ private:
 	void execute_load_attr(QVariant& operand);
 	void execute_load_index();
 	void execute_store_var(QVariant& operand);
+	void execute_store_attr(QVariant& operand);
 	void execute_init_or_accumulate(QVariant& operand);
 	void execute_jump(QVariant& operand, bool& isGo);
 	void execute_jump_if_false(QVariant& operand, bool& isGo);
@@ -70,8 +71,10 @@ private:
 	void execute_to_undefine(QVariant& operand);
 	void execute_observe(QVariant& operand);
 	void execute_ne();
+	void execute_gt();
 	void execute_and();
 	void execute_add();
+	void execute_mul();
 	void execute_create_loss();
 	void execute_create_op(QVariant& operand);
 	void execute_create_optimizer(QVariant& operand);

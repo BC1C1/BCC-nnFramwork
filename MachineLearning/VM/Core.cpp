@@ -20,8 +20,9 @@ void Core::compile() {
 	isCompile = true;
 #ifdef MODEL_DEBUG
 	ast->print();
-	for (const auto& code : compiler.getCodes()) {
-		std::cout << code.toString().toStdString() << std::endl;
+	for (size_t i = 0; i < compiler.getCodes().size(); i++) {
+		auto info = compiler.getCodes()[i].toString().toStdString();
+		std::cout << i << " " << info << std::endl;
 	}
 #endif
 }

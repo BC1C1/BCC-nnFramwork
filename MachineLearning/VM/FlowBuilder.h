@@ -41,6 +41,7 @@ public:
 		(*h)[int(key)] = makeBlock();
 		return makeShared<InsertPointANode>(int(key));
 	}
+	QString getOptimizerName() { return parser.getOptimizerName(); }
 	APointer makeForward(); 
 	APointer makeForwardNoLoss();
 	APointer makeBackward();	

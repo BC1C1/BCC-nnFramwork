@@ -44,8 +44,14 @@ public:
 	virtual pointer __getattribute__(const QString& name) {
 		throw std::runtime_error("the \"__getattribute__\" hasn't been implemented");
 	}
+	virtual void __setattribute__(const QString& name, const pointer& obj) {
+		throw std::runtime_error("the \"__setattrubute__\" hasn't been implemented");
+	}
 	virtual pointer __ne__(const pointer& right) const {
 		throw std::runtime_error("the \"__ne__\" hasn't been implemented");
+	}
+	virtual pointer __gt__(const pointer& right) const {
+		throw std::runtime_error("the \"__gt__\" hasn't been implemented");
 	}
 	virtual pointer __and__(const pointer& right) const {
 		throw std::runtime_error("the \"__and__\" hasn't been implemented");
@@ -55,6 +61,12 @@ public:
 	}
 	virtual pointer __eq__(const pointer& right) const {
 		throw std::runtime_error("the \"__eq__\" hasn't been implemented");
+	}
+	virtual pointer __mul__(const pointer& right) const {
+		throw std::runtime_error("the \"__mul__\" hasn't been implemented");
+	}
+	virtual pointer __lt__(const pointer& right) const {
+		throw std::runtime_error("the \"__lt__\" hasn't been implemented");
 	}
 	virtual void __update__() {
 		throw std::runtime_error("the \"__update__\" hasn't been implemented");
@@ -72,6 +84,12 @@ public:
 	virtual Matrix asMatrix() const {
 		throw std::runtime_error("the \"asMatrix\" hasn't been implemented");
 	}
+	virtual double asDouble() const {
+		throw std::runtime_error("the \"asDouble\" hasn't been implemented");
+	}
+	virtual int asInt() const {
+		throw std::runtime_error("the \"asInt\" hasn't been implemented");
+	}
 
 private:
 	MType type;
@@ -88,6 +106,9 @@ public:
 	virtual void setValue(QVariant& value) { this->value = value.toInt(); }
 	virtual pointer __add__(const pointer& right) const override;
 	virtual pointer __ne__(const pointer& right) const override;
+	virtual pointer __gt__(const pointer& right) const override;
+	virtual int asInt() const override;
+	virtual double asDouble() const override;
 private:
 	int value;
 };
@@ -97,8 +118,13 @@ class FloatObject : public MObject
 public:
 	FloatObject(double value) : MObject(MType::Float), value(value) {}
 	virtual QVariant getValue() const override { return value; }
+	virtual void setValue(QVariant& v) override;
 	virtual pointer __iadd__(const pointer& right) override;
 	virtual pointer __add__(const pointer& right) const override;
+	virtual pointer __mul__(const pointer& right) const override;
+	virtual pointer __gt__(const pointer& right) const override;
+	virtual double asDouble() const override;
+	virtual int asInt() const override;
 private:
 	double value;
 };
@@ -130,6 +156,9 @@ class MatrixObject : public MObject
 public:
 	MatrixObject(size_t row, size_t col) : MObject(MType::Matrix), data(row, col) {}
 	MatrixObject(const Matrix& m) : MObject(MType::Matrix), data(m) {}
+	virtual QVariant getValue() const override {
+		return QVariant::fromValue(data);
+	}
 	virtual void setValue(QVariant& data) override {
 		this->data = data.value<Matrix>();
 	}
@@ -151,6 +180,7 @@ class DictObject : public MObject
 public:
 	DictObject();
 	DictObject(QHash<pointer, pointer>&& other);
+	DictObject(const QHash<pointer, pointer>& other);
 	virtual pointer __getitem__(const pointer& index) const override;
 	virtual void __setitem__(const pointer& index, const pointer& object) override;
 	QList<pointer> keys() { return hashtable.keys(); }
@@ -190,6 +220,7 @@ class ListObject : public MObject
 public:
 	ListObject() : MObject(MType::List) {}
 	ListObject(QVector<pointer>&& list) : MObject(MType::List), data(std::move(list)) {}
+	ListObject(const QVector<pointer>& list) : MObject(MType::List), data(list) {}
 	QVector<pointer>& getData() { return data; }
 	void append(pointer obj) { data.append(obj); }
 	pointer& operator[](size_t i) { return data[i]; }
@@ -208,7 +239,6 @@ public:
 private:
 	pointer forward(const pointer& list);
 	pointer backward(const pointer& list);
-	// backward类似
 private:
 	QSharedPointer<Operator> op;
 };
@@ -228,6 +258,8 @@ class OptimizerObject : public MObject
 {
 public:
 	OptimizerObject(const QString& optimizerName);
+	virtual void __setattribute__(const QString& name, const pointer& obj) override;
+	virtual pointer __getattribute__(const QString& name) override;
 	virtual void __update__() override;
 	void addLayer(pointer op);
 private:

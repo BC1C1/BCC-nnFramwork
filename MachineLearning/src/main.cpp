@@ -196,18 +196,20 @@ public:
         auto& trainHooks = *trainTemplate.hooks;
         // 训练轮数改回来
         Var epochs("epochs"), patience("patience"), noImprove("noImprove");
-        Var max_acc("max_acc");
+        Var max_acc("max_acc"), cur_acc("cur_acc");
         auto initBlock = ast::makeBlock({
             epochs = 50,
             patience = 3,
             noImprove = 0,
-            max_acc = 0.0f
+            max_acc = 0.0f,
+            cur_acc = 0.0f
         });
         trainTemplate.on(InsertPoint::init, initBlock);
         // 把batch_cnt加回来, 现在loss是赋值，所以要手动收集loss
         Var batch_cnt("batch_cnt");
         Var y_loss("y_loss");
         Var y("y");
+        Var optimizer(builder.getOptimizerName());
         auto beforeBodyBlock = ast::makeBlock({
             batch_cnt = 0,
             y_loss = 0.0f
@@ -274,19 +276,51 @@ public:
         mylogic.append(evaluateStage.block->expand());
 
         QVector<APointer> finalLogic;
-        finalLogic.append(FlowBuilder::makeObserve("observe_result", { total, correct, Var("i") }));
+        finalLogic.append(FlowBuilder::makeObserve("observe_result", { total, correct, Var("i"), cur_acc }));
         auto observeResultFunc = [=](const RefTable& table) {
             Ref correctRef = table[correct];
             Ref totalRef = table[total];
             int correct_cnt = correctRef.get<int>();
             int total_cnt = totalRef.get<int>();
+            auto acc = (double)correct_cnt / total_cnt;
+            Ref curaccRef = table[cur_acc];
+            curaccRef.set(acc);
             int i = table["i"].get<int>();
             std::cout << "\nepoch " << i << std::endl;
-            std::cout << "now acc: " << (double)correct_cnt / total_cnt << std::endl;
+            std::cout << "now acc: " << acc << std::endl;
         };
         builder.addObserveFunc("observe_result", observeResultFunc);
         mylogic.append(ast::makeBlock(std::move(finalLogic))->expand());
         mylogic.append(observeLoss);
+        Var lr("lr");
+        auto ifStmt = makeIf(cur_acc > max_acc, makeBlock({
+            max_acc = cur_acc,
+            noImprove = 0
+            }),
+            makeBlock({
+            noImprove += 1,
+            makeIf(noImprove > patience, makeBlock({
+                noImprove = 0,
+                optimizer.attr("learning_rate") = optimizer.attr("learning_rate") * 0.5,
+                lr = optimizer.attr("learning_rate"),
+                builder.makeObserve("look_lr", {lr})
+            }))
+        }));
+        auto lookLR = [=](const RefTable& table) {
+            auto cur_lr = table[lr].get<double>();
+            std::cout << "now learning rate is: " << cur_lr << std::endl;
+        };
+        builder.addObserveFunc("look_lr", lookLR);
+
+        //mylogic.append(FlowBuilder::makeObserve("dbg_state", { cur_acc, max_acc, noImprove }));
+        //auto dbgFunc = [=](const RefTable& table) {
+        //    std::cout << "[dbg] cur_acc=" << table[cur_acc].get<double>()
+        //        << " max_acc=" << table[max_acc].get<double>()
+        //        << " noImprove=" << table[noImprove].get<int>() << std::endl;
+        //    };
+        //builder.addObserveFunc("dbg_state", dbgFunc);
+
+        mylogic.append(ifStmt);
         trainTemplate.on(InsertPoint::after_body, ast::makeBlock(std::move(mylogic)));
 
         builder.addStage(trainTemplate);

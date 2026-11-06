@@ -13,7 +13,7 @@ Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock, Float
+	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock, Float, If
 };
 
 enum class BinaryOp;
@@ -21,7 +21,7 @@ QString BinaryOpToQString(BinaryOp op);
 
 enum class BinaryOp {
 	//LT, LE, EQ, GE, GT, 
-	NE, AND, ADD
+	NE, AND, ADD, MUL, LE, GT
 };
 
 class ANode : public QEnableSharedFromThis<ANode> 
@@ -85,6 +85,16 @@ public:
 	APointer left;
 	APointer right;
 	bool isNeedToUnpack;
+};
+
+class IfANode : public ANode {
+public:
+	IfANode(APointer condition, APointer block, APointer elseStmt = nullptr);
+	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
+	APointer condition;
+	APointer block;
+	APointer elseBlock;
 };
 
 class WhileANode : public ANode {
@@ -301,11 +311,15 @@ namespace ast {
 	inline APointer makeIndex(APointer caller, APointer key);
 
 	inline APointer makeBlock(QVector<APointer>&& stmts = {});
+	inline APointer makeBlock(std::initializer_list<APointer> stmts);
 	inline APointer makeTemplateBlock(QVector<APointer>&& stmts, HookTypePtr hook);
+	inline APointer makeIf(APointer cond, APointer body);
+	inline APointer makeIf(APointer cond, APointer body, APointer elseBlock);
 	inline APointer makeWhile(APointer cond, APointer body);
 	inline APointer makeFor(APointer init, APointer body);
 	inline APointer makeAssign(const QString& name, APointer right);
 	inline APointer makeAssign(const QVector<QString>& name, APointer right);
+	inline APointer makeAssign(APointer left, APointer right);
 	inline APointer makeAttr_fast(const QString& caller, const QString& attr);
 	inline APointer makeAttr(APointer caller, const QString& attr);
 	inline APointer makeToUndefine(const QString& name);
@@ -391,10 +405,35 @@ namespace ast {
 		return makeShared<BlockANode>(std::move(stmts));
 	}
 
+	inline APointer makeBlock(std::initializer_list<APointer> stmts)
+	{
+		QVector<APointer> flat;
+		for (const auto& s : stmts) {
+			if (s->type == ANodeType::Block && s->type != ANodeType::TemplateBlock) {
+				for (const auto& inner : ((BlockANode*)s.get())->statements)
+					flat.append(inner);
+			}
+			else {
+				flat.append(s);   // Template / 普通语句：原样保留
+			}
+		}
+		return makeShared<BlockANode>(std::move(flat));
+	}
+
 	inline APointer makeTemplateBlock(QVector<APointer>&& stmts, HookTypePtr hook)
 	{
 		auto block = makeShared<BlockANode>(std::move(stmts));
 		return makeShared<TemplateBlockANode>(block, hook);
+	}
+
+	inline APointer makeIf(APointer cond, APointer body)
+	{
+		return makeShared<IfANode>(cond, body);
+	}
+
+	inline APointer makeIf(APointer cond, APointer body, APointer elseBlock)
+	{
+		return makeShared<IfANode>(cond, body, elseBlock);
 	}
 
 	inline APointer makeWhile(APointer cond, APointer body)
@@ -425,6 +464,12 @@ namespace ast {
 		}
 		auto listobj = makeShared<ListANode>(std::move(objs));
 		return makeShared<AssignmentANode>(listobj, right, true);
+	}
+
+	APointer makeAssign(APointer left, APointer right)
+	{
+		auto l = makeShared<ListANode>(QVector<APointer>{ left });
+		return makeShared<AssignmentANode>(l, right);
 	}
 
 	inline APointer makeAttr_fast(const QString& caller, const QString& attr)

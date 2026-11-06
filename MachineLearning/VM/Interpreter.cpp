@@ -52,6 +52,7 @@ void Interpreter::run() {
 		case Code::LOAD_ATTR:			execute_load_attr(operand);				break;
 		case Code::LOAD_INDEX:			execute_load_index();					break;
 		case Code::STORE_VAR:			execute_store_var(operand);				break;
+		case Code::STORE_ATTR:			execute_store_attr(operand);			break;
 		case Code::CREATE_OP:			execute_create_op(operand);				break;
 		case Code::CREATE_LOSS:			execute_create_loss();					break;
 		case Code::CREATE_OPTIMIZER:	execute_create_optimizer(operand);		break;
@@ -67,8 +68,10 @@ void Interpreter::run() {
 		case Code::TOUNDEFINE:			execute_to_undefine(operand);			break;
 		case Code::OBSERVE:				execute_observe(operand);				break;
 		case Code::NE:					execute_ne();							break;
+		case Code::GT:					execute_gt();							break;
 		case Code::AND:					execute_and();							break;
 		case Code::ADD:					execute_add();							break;
+		case Code::MUL:					execute_mul();							break;
 		case Code::HALT:				execute_halt();							return;
 		default:
 			throw;
@@ -137,6 +140,14 @@ void Interpreter::execute_store_var(QVariant& operand) {
 	envir->assignHere(name, obj);
 }
 
+void Interpreter::execute_store_attr(QVariant& operand)
+{
+	auto caller = popValue();
+	auto attrname = operand.toString();
+	auto obj = popValue();
+	caller->__setattribute__(attrname, obj);
+}
+
 void Interpreter::execute_init_or_accumulate(QVariant& operand) {
 	QString name = operand.toString();
 	auto ret = envir->find(name);
@@ -201,8 +212,7 @@ void Interpreter::execute_observe(QVariant& operand) {
 		throw std::runtime_error("no observe function");
 	RefTable ret;
 	for (const auto& name : operand.toStringList()) {
-		auto obj = envir->getObject(name);
-		ret.insert(name, Ref{ obj });
+		ret.insert(name, { name, envir });
 	}
 	iter.value()(ret);
 }
@@ -211,6 +221,14 @@ void Interpreter::execute_ne() {
 	auto right = popValue();
 	auto left = popValue();
 	auto result = left->__ne__(right);
+	pushValue(result);
+}
+
+void Interpreter::execute_gt()
+{
+	auto right = popValue();
+	auto left = popValue();
+	auto result = left->__gt__(right);
 	pushValue(result);
 }
 
@@ -225,6 +243,14 @@ void Interpreter::execute_add() {
 	auto right = popValue();
 	auto left = popValue();
 	auto result = left->__add__(right);
+	pushValue(result);
+}
+
+void Interpreter::execute_mul()
+{
+	auto right = popValue();
+	auto left = popValue();
+	auto result = left->__mul__(right);
 	pushValue(result);
 }
 

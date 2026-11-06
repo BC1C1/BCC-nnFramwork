@@ -76,7 +76,7 @@ APointer FlowBuilder::makeResetValidBatch()
 
 APointer FlowBuilder::makeResetTestBatch()
 {
-	return makeAssign(getBatchDictName(), makeAttr_fast(getTestsetName(), "reset_test_batch"));
+	return makeAssign(getTrashName(), makeAttr_fast(getTestsetName(), "reset_test_batch"));
 }
 
 QVector<APointer> FlowBuilder::updateAllDataset()

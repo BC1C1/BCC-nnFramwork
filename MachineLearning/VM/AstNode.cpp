@@ -12,6 +12,8 @@ QString BinaryOpToQString(BinaryOp binaryOp)
 	case BinaryOp::NE:		return QStringLiteral("NE");
 	case BinaryOp::AND:		return QStringLiteral("AND");
 	case BinaryOp::ADD:		return QStringLiteral("ADD");
+	case BinaryOp::MUL:		return QStringLiteral("MUL");
+	case BinaryOp::LE:		return QStringLiteral("LE");
 	}
 	return QStringLiteral("UNKNOWN");
 }
@@ -421,5 +423,33 @@ QJsonObject FloatANode::toJson() const
 	ret["type"] = "Float";
 	ret["value"] = value;
 	return ret;
+}
+
+IfANode::IfANode(APointer condition, APointer block, APointer elseBlock)
+	: ANode(ANodeType::If), condition(condition), block(block), elseBlock(elseBlock)
+{
+}
+
+QJsonObject IfANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "If";
+	ret["condition"] = condition->toJson();
+	ret["block"] = block->toJson();
+	if (elseBlock)
+		ret["elseBlock"] = elseBlock->toJson();
+	return ret;
+}
+
+QVector<APointer> IfANode::expand()
+{
+	auto blockexpanded = block->expand();
+	auto b = ast::makeBlock(std::move(blockexpanded));
+	APointer elseExpanded = nullptr;
+	if (elseBlock) {
+		auto e = elseBlock->expand();
+		elseExpanded = ast::makeBlock(std::move(e));
+	}
+	return { makeShared<IfANode>(condition, b, elseExpanded) };
 }
 
