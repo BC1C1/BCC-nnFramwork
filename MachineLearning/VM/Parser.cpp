@@ -37,9 +37,9 @@ void Parser::parseForwardAndBackward(AstList& astlist, bool isLoss)
 		auto outputlist = makeShared<ListANode>(std::move(outputs));
 		auto binputlist = makeShared<ListANode>(std::move(binputs));
 		auto opCall = makeShared<OperatorCallANode>(obj->getName(), inputlist, true);
-		forwardStatements.append(makeShared<AssignmentANode>(outputlist, opCall));
+		forwardStatements.append(makeShared<AssignmentANode>(outputlist, opCall, true));
 		auto bopCall = makeShared<OperatorCallANode>(obj->getName(), binputlist, false);
-		backwardStatements.append(makeShared<InitOrAccumulateANode>(boutputlist, bopCall));
+		backwardStatements.append(makeShared<InitOrAccumulateANode>(boutputlist, bopCall, true));
 	}
 	std::reverse(backwardStatements.begin(), backwardStatements.end());
 	if (isLoss) {
@@ -112,15 +112,15 @@ QVector<APointer> Parser::parseLoss(bool isForward)
 			assert(o->getType() == GNodeType::Variable);
 			auto outputName = o->getName();
 			auto lossFunctionName = lossConfig[outputName];
-			auto realName = naming::real(outputName); // outputName + "_real"; 
-			auto lossName = naming::loss(outputName);// outputName + "_loss";
+			auto realName = naming::real(outputName); 
+			auto lossName = naming::loss(outputName);
 			auto predObj = makeShared<VariableANode>(outputName);
 			auto lossObj = makeShared<VariableANode>(lossName);
 			QVector<APointer> losslist{ lossObj };
 			auto left = makeShared<ListANode>(std::move(losslist));
 			auto realObj = makeShared<VariableANode>(realName);
 			auto call = makeShared<LossFunctionCallANode>(lossFunctionName, predObj, realObj, true);
-			forwardStatement.append(makeShared<AssignmentANode>(left, call));
+			forwardStatement.append(makeShared<AssignmentANode>(left, call, true));
 		}
 		return forwardStatement;
 	}
@@ -130,15 +130,15 @@ QVector<APointer> Parser::parseLoss(bool isForward)
 			assert(o->getType() == GNodeType::Variable);
 			auto outputName = o->getName();
 			auto lossName = lossConfig[outputName];
-			auto realName = naming::real(outputName); // outputName + "_real"; 
-			auto gradName = naming::grad(outputName); // outputName + "_grad";
+			auto realName = naming::real(outputName);
+			auto gradName = naming::grad(outputName);
 			auto predObj = makeShared<VariableANode>(outputName);
 			auto gradObj = makeShared<VariableANode>(gradName);
 			QVector<APointer> gradlist{ gradObj };
 			auto left = makeShared<ListANode>(std::move(gradlist));
 			auto realObj = makeShared<VariableANode>(realName);
 			auto call = makeShared<LossFunctionCallANode>(lossName, predObj, realObj, false); 
-			backwardStatement.append(makeShared<InitOrAccumulateANode>(left, call));
+			backwardStatement.append(makeShared<InitOrAccumulateANode>(left, call, true));
 		}
 		return backwardStatement;
 	}

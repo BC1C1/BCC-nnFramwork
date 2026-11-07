@@ -286,11 +286,12 @@ void Interpreter::execute_forward(QVariant& operand) {
 	auto opObj = popValue();
 	auto paramlist = popValue();
 	auto result = opObj->__forward__(paramlist);
-	assert(result->getType() == MType::List);
-	auto& elements = ((ListObject*)(result.get()))->getData();
-	for (auto ele : elements) {
-		pushValue(ele);
-	}
+	pushValue(result);
+	//assert(result->getType() == MType::List);
+	//auto& elements = ((ListObject*)(result.get()))->getData();
+	//for (auto ele : elements) {
+	//	pushValue(ele);
+	//}
 }
 
 void Interpreter::execute_update() {
@@ -302,11 +303,12 @@ void Interpreter::execute_backward(QVariant& operand) {
 	auto opObj = popValue();
 	auto paramlist = popValue();
 	auto result = opObj->__backward__(paramlist);
-	assert(result->getType() == MType::List);
-	auto& elements = ((ListObject*)(result.get()))->getData();
-	for (auto ele : elements) {
-		pushValue(ele);
-	}
+	pushValue(result);
+	//assert(result->getType() == MType::List);
+	//auto& elements = ((ListObject*)(result.get()))->getData();
+	//for (auto ele : elements) {
+	//	pushValue(ele);
+	//}
 }
 
 void Interpreter::execute_halt() {
