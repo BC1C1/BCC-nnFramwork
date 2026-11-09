@@ -91,7 +91,9 @@ QJsonObject OperatorCallANode::toJson() const
 }
 
 OperatorDefineANode::OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData)
-	: ANode(ANodeType::OperatorDefine), opName(opName), userName(userName), configData(std::move(configData))
+	: ANode(ANodeType::OperatorDefine), opName(opName), 
+	userName(userName), 
+	configData(std::move(configData))
 {
 }
 

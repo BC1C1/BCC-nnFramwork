@@ -4,35 +4,38 @@ using pointer = MObject::pointer;
 OperatorObject::OperatorObject(const QString& opName, StringIntHash&& configData) : MObject(MType::Operator)
 {
 	if (opName == "LinearOperator") {
-		size_t I = configData["I"];
-		size_t O = configData["O"];
+		int I = configData["I"];
+		int O = configData["O"];
 		op = makeShared<LinearOp>(LinearOp::LinearConfitData{ I, O });
 	}
 	else if (opName == "Conv2DOperator") {
-		size_t H = configData["H"];
-		size_t W = configData["W"];
-		size_t I = configData["I"];
-		size_t O = configData["O"];
-		size_t OH = configData["OH"];
-		size_t OW = configData["OW"];
-		size_t K = configData["K"];
-		size_t stride = configData["stride"];
-		size_t padding = configData["padding"];
+		int H = configData["H"];
+		int W = configData["W"];
+		int I = configData["I"];
+		int O = configData["O"];
+		int OH = configData["OH"];
+		int OW = configData["OW"];
+		int K = configData["K"];
+		int stride = configData["stride"];
+		int padding = configData["padding"];
 		op = makeShared<Conv2DOp>(Conv2DOp::Conv2DConfigData{ H, W, OH, OW, I, O, K, stride, padding });
 	}
 	else if (opName == "ReLUOperator") {
 		op = makeShared<ReLUOp>();
 	}
 	else if (opName == "MaxPool2DOperator") {
-		size_t H = configData["H"];
-		size_t W = configData["W"];
-		size_t C = configData["C"];
-		size_t OH = configData["OH"];
-		size_t OW = configData["OW"];
-		size_t K = configData["K"];
-		size_t stride = configData["stride"];
-		size_t padding = configData["padding"];
+		int H = configData["H"];
+		int W = configData["W"];
+		int C = configData["C"];
+		int OH = configData["OH"];
+		int OW = configData["OW"];
+		int K = configData["K"];
+		int stride = configData["stride"];
+		int padding = configData["padding"];
 		op = makeShared<MaxPool2DOp>(MaxPool2DOp::MaxPoolConfigData{ H, W, OH, OW, C, K, stride });
+	}
+	else if (opName == "FlattenOperator") {
+		op = makeShared<FlattenOperator>();
 	}
 }
 
@@ -43,7 +46,7 @@ pointer OperatorObject::getParams() {
 		assert(list.size() == 4);
 		QVector<pointer> innerlist;
 		for (size_t i = 0; i < list.size(); i++) {
-			innerlist.push_back(makeShared<MatrixObject>(*list[i]));
+			innerlist.push_back(makeShared<TensorObject>(*list[i]));
 		}
 		auto l = makeShared<ListObject>(std::move(innerlist));
 		outerlist.push_back(l);
@@ -64,15 +67,15 @@ pointer OperatorObject::__backward__(const pointer& list)
 pointer OperatorObject::forward(const pointer& list) {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
-	QVector<Matrix*> d;
+	QVector<Tensor*> d;
 	for (auto& p : l->getData()) {
-		assert(p->getType() == MType::Matrix);
-		d.append(((MatrixObject*)(p.get()))->matrix_ptr());
+		assert(p->getType() == MType::Tensor);
+		d.append(((TensorObject*)(p.get()))->matrix_ptr());
 	}
 	auto ret = op->forward(d);
 	QVector<pointer> rlist;
 	for (auto& r : ret)
-		rlist.append(makeShared<MatrixObject>(r));
+		rlist.append(makeShared<TensorObject>(r));
 	return makeShared<ListObject>(std::move(rlist));
 }
 
@@ -80,15 +83,15 @@ pointer OperatorObject::backward(const pointer& list)
 {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
-	QVector<Matrix*> d;
+	QVector<Tensor*> d;
 	for (auto& p : l->getData()) {
-		assert(p->getType() == MType::Matrix);
-		d.append(((MatrixObject*)(p.get()))->matrix_ptr());
+		assert(p->getType() == MType::Tensor);
+		d.append(((TensorObject*)(p.get()))->matrix_ptr());
 	}
 	auto ret = op->backward(d);
 	QVector<pointer> rlist;
 	for (auto& r : ret)
-		rlist.append(makeShared<MatrixObject>(r));
+		rlist.append(makeShared<TensorObject>(r));
 	return makeShared<ListObject>(std::move(rlist));
 }
 
@@ -160,13 +163,13 @@ void Environment::deleteVar(const QString& name)
 	// 没找到静默退出
 }
 
-pointer MatrixObject::__iadd__(const pointer& other) {
+pointer TensorObject::__iadd__(const pointer& other) {
 	auto type = other->getType();
 	pointer result = nullptr;
 	switch (type)
 	{
-	case MType::Matrix: {
-		auto obj = (MatrixObject*)(other.get());
+	case MType::Tensor: {
+		auto obj = (TensorObject*)(other.get());
 		launchAddInPlace(data_gpu(), obj->data_gpu(), data.rows(), data.cols());
 		result = makeShared<NoneObject>();
 		break;
@@ -219,10 +222,10 @@ pointer LossFunctionObject::__forward__(const pointer& list)
 	assert(listobj->getData().size() == 2);
 	auto pred = listobj->getData()[0];
 	auto real = listobj->getData()[1];
-	assert(pred->getType() == MType::Matrix);
-	assert(real->getType() == MType::Matrix);
-	auto predMatrix = (MatrixObject*)(pred.get());
-	auto realMatrix = (MatrixObject*)(real.get());
+	assert(pred->getType() == MType::Tensor);
+	assert(real->getType() == MType::Tensor);
+	auto predMatrix = (TensorObject*)(pred.get());
+	auto realMatrix = (TensorObject*)(real.get());
 	double ret = loss->forward(*predMatrix->matrix_ptr(), *realMatrix->matrix_ptr());
 	auto floatObj = makeShared<FloatObject>(ret);
 	QVector<pointer> result;
@@ -237,7 +240,7 @@ pointer LossFunctionObject::__backward__(const pointer& list)
 	assert(listobj->getData().size() == 2);
 	auto result = loss->backward();
 	QVector<pointer> ret;
-	ret.append(makeShared<MatrixObject>(result));
+	ret.append(makeShared<TensorObject>(result));
 	return makeShared<ListObject>(std::move(ret));
 }
 
@@ -288,8 +291,8 @@ DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset
 	this->dataset = qSharedPointerCast<DictObject>(dataset);
 	assert(!this->dataset->isEmpty());
 	auto values = this->dataset->values();
-	assert(values[0]->getType() == MType::Matrix);
-	auto mobj = (MatrixObject*)(values[0].get());
+	assert(values[0]->getType() == MType::Tensor);
+	auto mobj = (TensorObject*)(values[0].get());
 	this->N = mobj->matrix_ptr()->rows();
 	std::mt19937 rng(42);
 	std::vector<size_t> list(N);
@@ -347,9 +350,9 @@ pointer DatasetObject::getNextValidBatch()
 	auto newsize = nextBatchPtr - validptr;
 	QHash<pointer, pointer> result_container;
 	for (auto iter = container.begin(); iter != container.end(); ++iter) {
-		assert(iter.value()->getType() == MType::Matrix);
-		auto matrix = iter.value()->asMatrix().sliceRowsByIndex(beginidx, newsize);
-		result_container[iter.key()] = makeShared<MatrixObject>(matrix);
+		assert(iter.value()->getType() == MType::Tensor);
+		auto matrix = iter.value()->asTensor().sliceRowsByIndex(beginidx, newsize);
+		result_container[iter.key()] = makeShared<TensorObject>(matrix);
 	}
 	validptr = nextBatchPtr;
 	return makeShared<DictObject>(std::move(result_container));
@@ -366,10 +369,10 @@ pointer DatasetObject::getNextBatchSet()
 	QHash<pointer, pointer> result_container;
 	auto& container = dataset->data();
 	for (auto iter = container.begin(); iter != container.end(); ++iter) {
-		assert(iter.value()->getType() == MType::Matrix);
-		auto matrixObj = (MatrixObject*)(iter.value().get());
+		assert(iter.value()->getType() == MType::Tensor);
+		auto matrixObj = (TensorObject*)(iter.value().get());
 		auto outputData = matrixObj->matrix_ptr()->sliceRowsByIndex(beginidx, batchsize);
-		result_container[iter.key()] = makeShared<MatrixObject>(outputData);
+		result_container[iter.key()] = makeShared<TensorObject>(outputData);
 	}
 	batchptr = nextBatchPtr;
 	return makeShared<DictObject>(std::move(result_container));

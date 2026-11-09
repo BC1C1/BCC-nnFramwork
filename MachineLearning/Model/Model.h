@@ -37,19 +37,20 @@ protected:
 public:
 	GPointer makeInput(const QString& name);
 	void addOutput(GPointer var, const QString& name);
-	void bindInput(const QString& inputName, const Matrix& inputData);
-	void bindInputTest(const QString& inputName, const Matrix& inputData);
-	void bindOutputTarget(const QString& outputName, const Matrix& outputData);
-	void bindOutputTest(const QString& outputName, const Matrix& outputData);
+	void bindInput(const QString& inputName, const Tensor& inputData);
+	void bindInputTest(const QString& inputName, const Tensor& inputData);
+	void bindOutputTarget(const QString& outputName, const Tensor& outputData);
+	void bindOutputTest(const QString& outputName, const Tensor& outputData);
 	void bindOutputLoss(const QString& outputName, const QString& lossName);
 	void setLossFunction(const QString& lossName);
 	void setValidRadio(double ratio);
 	void addLinear(const QString& name, size_t I, size_t O);
 	void addReLU(const QString& name);
-	void addConv2D(const QString name, size_t H, size_t W, size_t I, size_t O, 
+	void addConv2D(const QString& name, size_t H, size_t W, size_t I, size_t O, 
 		size_t K, size_t stride, size_t padding);
-	void addMaxPool2D(const QString name, size_t H, size_t W, size_t C, size_t K, size_t stride,
+	void addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
 		size_t padding = 0);
+	void addFlatten(const QString& name);
 	GPointer getLayer(const QString& name);
 	QPair<Graph, QHash<QString, GPointer>> getGraphData();
 	void run();
@@ -66,8 +67,8 @@ private:
 	QHash<QString, QString> lossConfig;
 	QString defaultLoss;
 	QString optimizerName;
-	QHash<QString, Matrix> dataSet;
-	QHash<QString, Matrix> testset;
+	QHash<QString, Tensor> dataSet;
+	QHash<QString, Tensor> testset;
 	size_t batchsize;
 	bool isBuilded;
 	double ratio;

@@ -6,8 +6,8 @@
 class LossFunction
 {
 public:
-	virtual double forward(const Matrix& pred, const Matrix& real) = 0;
-	virtual Matrix backward() = 0;
+	virtual double forward(const Tensor& pred, const Tensor& real) = 0;
+	virtual Tensor backward() = 0;
 
 	virtual ~LossFunction() = default;
 };

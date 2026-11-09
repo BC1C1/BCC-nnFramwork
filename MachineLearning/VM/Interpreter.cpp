@@ -14,11 +14,11 @@ void Interpreter::setObserveFunction(const QHash<QString, ObserveFunction>& func
 	observeFunctionTable = funcs;
 }
 
-void Interpreter::setDataSet(const QHash<QString, Matrix>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Matrix>& testset) {
+void Interpreter::setDataSet(const QHash<QString, Tensor>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Tensor>& testset) {
 	QHash<pointer, pointer> data;
 	for (auto iter = dataSet.begin(); iter != dataSet.end(); ++iter) {
 		auto stringobj = makeShared<StringObject>(iter.key());
-		auto matrixobj = makeShared<MatrixObject>(iter.value());
+		auto matrixobj = makeShared<TensorObject>(iter.value());
 		data[stringobj] = matrixobj;
 	} // 这里做，保持DictObject本身运行时对象的性质
 	auto dataobj = makeShared<DictObject>(std::move(data));
@@ -27,7 +27,7 @@ void Interpreter::setDataSet(const QHash<QString, Matrix>& dataSet, size_t valid
 	QHash<pointer, pointer> data1;
 	for (auto iter = testset.begin(); iter != testset.end(); ++iter) {
 		auto stringobj = makeShared<StringObject>(iter.key());
-		auto matrixobj = makeShared<MatrixObject>(iter.value());
+		auto matrixobj = makeShared<TensorObject>(iter.value());
 		data1[stringobj] = matrixobj;
 	}
 	auto dataobj1 = makeShared<DictObject>(std::move(data1));

@@ -2,6 +2,9 @@
 
 #include "cuda_utils.h"
 #include "array"
+#include "vector"
+#include "algorithm"
+#include "random"
 #include "cuda_bridge.h"
 
 namespace Basic {
@@ -85,71 +88,130 @@ namespace Basic {
 
 	struct View {
 		using Array = std::array<int, 8>;
+		static constexpr int MAX_RANK = 8;
+
 		View() : rank(-1), offset(0) {
 			shape.fill(0);
 			stride.fill(0);
 		}
-
 		View(int rank, size_t offset, const Array& shape, const Array& stride)
 			: rank(rank), offset(offset), shape(shape), stride(stride) {
 		}
-
-		View(const View& other) : rank(other.rank), offset(other.offset),
-			shape(other.shape), stride(other.stride) {
-		}
-
-		View(View&& other) noexcept : rank(other.rank), offset(other.offset),
-			shape(other.shape), stride(other.stride) {
-		}
-
-		View& operator=(const View& other) {
-			if (&other == this) return *this;
-			rank = other.rank;
-			offset = other.offset;
-			shape = other.shape;
-			stride = other.stride;
-			return *this;
-		}
-
-		View& operator=(View&& other) noexcept {
-			if (&other == this) return *this;
-			rank = other.rank;
-			offset = other.offset;
-			shape = other.shape;
-			stride = other.stride;
-			return *this;
-		}
+		View(const View&) = default;
+		View(View&&) noexcept = default;
+		View& operator=(const View&) = default;
+		View& operator=(View&&) noexcept = default;
 
 		size_t getSize() const {
 			size_t r = 1;
-			for (int i = 0; i < rank; i++) {
-				r *= shape[i];
-			}
+			for (int i = 0; i < rank; ++i) r *= static_cast<size_t>(shape[i]);
 			return r;
 		}
-		Array getShape() const {
-			return shape;
-		}
+		Array getShape() const { return shape; }
 		size_t getDdim(size_t idx) const {
-			if (idx >= 8)
-				throw std::runtime_error("index out of range");
-			return shape[idx];
+			if (idx >= 8) throw std::runtime_error("index out of range");
+			return static_cast<size_t>(shape[idx]);
 		}
-		Array getStrides() const {
-			return stride;
+		Array getStrides() const { return stride; }
+		size_t getOffset() const { return offset; }
+		int getRank() const { return rank; }
+
+		bool isValid() const { return rank >= 0; }
+
+		bool isSameShape(const View& other) const {
+			if (other.rank != rank) return false;
+			for (int i = 0; i < rank; i++) {
+				if (shape[i] != other.shape[i]) return false;
+			}
+			return true;
 		}
-		size_t getOffset() const {
-			return offset;
+
+		View reshape(const std::vector<int>& newShape) const {
+			if (newShape.size() > MAX_RANK)
+				throw std::runtime_error("bigger than max rank");
+			Array s{}, stri{};
+			size_t n = 1;
+			for (int i = newShape.size(); i-- > 0; ) {
+				stri[i] = n;
+				s[i] = newShape[i];
+				n *= newShape[i];
+			}
+			if (n != getSize()) throw std::runtime_error("invalid reshape");
+			return View((int)newShape.size(), getOffset(), s, stri);
 		}
-		int getRank() const {
-			return rank;
+
+		View permute(const std::vector<int>& indexes) const {
+			if (indexes.size() != rank)
+				throw std::runtime_error("invalid rank");
+			Array s{}, stri{};
+			std::array<bool, MAX_RANK> seen{};
+			for (int i = 0; i < indexes.size(); i++) {
+				int idx = indexes[i];
+				if (idx < 0 || indexes[i] >= rank)
+					throw std::runtime_error("index out of range when calling function permute");
+				if (seen[idx] == true)
+					throw std::runtime_error("permute: repeated dim");
+				seen[idx] = true;
+				s[i] = shape[idx];
+				stri[i] = stride[idx];
+			}
+			return View(rank, offset, s, stri);
+		}
+
+		static View broadcastShape(const View& A, const View& B) {
+			if (!A.isValid() || !B.isValid()) return View();
+
+			const int r = std::max(A.rank, B.rank);
+			if (r > MAX_RANK) return View();
+
+			View out;
+			out.rank = r;
+			for (int k = 1; k <= r; ++k) {
+				const int ai = (A.rank - k >= 0) ? A.shape[A.rank - k] : 1;
+				const int bi = (B.rank - k >= 0) ? B.shape[B.rank - k] : 1;
+				if (ai != bi && ai != 1 && bi != 1) return View();   // 不兼容
+				out.shape[r - k] = std::max(ai, bi);
+			}
+			return out;
+		}
+
+		View broadcastShape(const View& other) const {
+			return broadcastShape(*this, other);
+		}
+
+		// 广播到target
+		View broadcastTo(const View& target) const {
+			if (!isValid() || !target.isValid()) return View();
+			if (rank > target.rank) return View();
+
+			View ret;
+			ret.rank = target.rank;
+			ret.offset = offset;
+			ret.shape = target.shape;
+			ret.stride.fill(0);
+
+			int j = target.rank - 1;
+			for (int i = rank - 1; i >= 0; --i, --j) {
+				if (shape[i] == target.shape[j]) {
+					ret.stride[j] = stride[i];
+				}
+				else if (shape[i] == 1) {
+					ret.stride[j] = 0;
+				}
+				else {
+					return View();
+				}
+			}
+			return ret;
 		}
 
 		bool isContiguous() const {
-			if (rank <= 1) return true;
-			if (stride[rank - 1] != 1) return false;
-			for (int i = 0; i < rank - 1; i++) {
-				if (stride[i] != stride[i + 1] * shape[i + 1]) return false;
+			if (rank <= 0) return true;
+			int expected = 1;
+			for (int i = rank - 1; i >= 0; --i) {
+				if (shape[i] == 1) continue;
+				if (stride[i] != expected) return false;
+				expected *= shape[i];
 			}
 			return true;
 		}
@@ -168,6 +230,9 @@ private:
 	using Array = View::Array;
 public:
 public:
+	Tensor() {
+
+	}
 	// 1. 接受 initializer_list
 	Tensor(std::initializer_list<int> list) {
 		initFromIter(list.begin(), list.end());
@@ -184,21 +249,21 @@ public:
 	Tensor(int numel) : Tensor({ numel }) {
 	}
 
-	Tensor(const Tensor& other) : storage(other.storage), view(other.view) {
+	Tensor(const Tensor& other) : storage(other.storage), view_(other.view_) {
 	}
-	Tensor(Tensor&& other) noexcept : storage(std::move(other.storage)), view(other.view) {
+	Tensor(Tensor&& other) noexcept : storage(std::move(other.storage)), view_(other.view_) {
 	}
 
 	Tensor& operator=(const Tensor& other) {
 		if (&other == this) return *this;
 		storage = other.storage;
-		view = other.view;
+		view_ = other.view_;
 		return *this;
 	}
 	Tensor& operator=(Tensor&& other) noexcept {
 		if (&other == this) return *this;
 		storage = std::move(other.storage);
-		view = other.view;
+		view_ = other.view_;
 		return *this;
 	}
 	Tensor clone() const {
@@ -213,16 +278,38 @@ public:
 		return ret;
 	}
 
-	size_t size() const { return view.getSize(); }
-	View getView() const { return view; }
-	Array shape() const { return view.getShape(); }
+	Tensor broadcastTo(const View& target) const;
+	size_t size() const { return view_.getSize(); }
+	View getView() const { return view_; }
+	Array shape() const { return view_.getShape(); }
 	size_t dim(size_t idx) const { return shape()[idx]; /*其实要检查*/ }
-	Array strides() const { return view.getStrides(); }
-	size_t offset() const { return view.getOffset(); }
-	int rank() const { return view.rank; }
+	Array strides() const { return view_.getStrides(); }
+	size_t offset() const { return view_.getOffset(); }
+	int rank() const { return view_.rank; }
+	bool isSameShape(const Tensor& other) const { return view_.isSameShape(other.view_); }
+	Tensor permute(const std::vector<int>& indexes) const {
+		auto newView = view_.permute(indexes);
+		Tensor ret(*this);
+		ret.view_ = newView;
+		return ret;
+	}
+	Tensor view(const std::vector<int>& newShape) const {
+		if (!isContiguous()) throw std::runtime_error("discontiguous tensor cannot get view");
+		Tensor ret(*this);
+		ret.view_ = view_.reshape(newShape);
+		return ret;
+	}
+	Tensor reshape(const std::vector<int>& newShape) const { 
+		if (isContiguous()) {
+			Tensor ret(*this);
+			ret.view_ = view_.reshape(newShape);
+			return ret;
+		}
+		return contiguous().reshape(newShape);
+	}
 
 	bool isContiguous() const {
-		return view.isContiguous();
+		return view_.isContiguous();
 	}
 
 	Tensor contiguous() const {
@@ -241,8 +328,11 @@ public:
 		return ret;
 	}
 	Tensor transpose() const;
+	int rows() const;
+	int cols() const;
 	bool isTransposed() const;
 	static Tensor zero(std::initializer_list<int> shape);
+	static Tensor zero(int r, int c) { return zero({ r, c }); }
 	static Tensor randn(std::initializer_list<int> shape, float scale = 1.0f);
 	void fill(float value);                                  // 原地
 
@@ -252,9 +342,15 @@ public:
 	static void iadd(Tensor& A, const Tensor& B);
 	static Tensor elementwiseMul(const Tensor& A, const Tensor& B);
 	static Tensor matmul(const Tensor& A, const Tensor& B);
+	static Tensor relu(const Tensor& input);
+	static Tensor relu_b(const Tensor& grad, const Tensor& cache);
 	Tensor sumRows() const;   // {M,N} -> {M,1}
 	Tensor sumCols() const;   // {M,N} -> {1,N}
 	double sum() const;       // 全元素和
+	Tensor im2col(int N, int C, int H, int W, int ksize, int stride = 1, int padding = 0) const;
+	Tensor col2im(int N, int C, int H, int W, int ksize, int stride = 1, int padding = 0) const;
+	Tensor sliceRowsByIndex(const std::vector<size_t>& indexes) const;
+	Tensor sliceRowsByIndex(size_t* indexes, size_t n) const;
 
 	Tensor operator+(const Tensor& other) const;
 	Tensor operator+=(const Tensor& other);
@@ -272,7 +368,7 @@ public:
 		}
 	}
 	bool isMatrix() const {
-		return rank() == 2 ;
+		return rank() == 2;
 	}
 	template <typename It>
 	void initFromIter(It begin, It end) {
@@ -296,11 +392,11 @@ public:
 			}
 		}
 
-		view = View(r, 0, shape, stride);
+		view_ = View(r, 0, shape, stride);
 		storage = Storage(l);
 	}
 	;
 private:
 	Storage storage;
-	View view;
+	View view_;
 };

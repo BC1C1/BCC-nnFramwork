@@ -59,5 +59,6 @@ target_include_directories(MachineLearning PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/VM
 )
 
-target_link_libraries(MachineLearning PRIVATE Matrix)
+# target_link_libraries(MachineLearning PRIVATE Matrix)
+target_link_libraries(MachineLearning PRIVATE Tensor)
 target_link_libraries(MachineLearning PRIVATE Qt5::Core)

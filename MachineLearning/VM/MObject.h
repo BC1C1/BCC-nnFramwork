@@ -11,7 +11,7 @@
 #include "qvariant.h"
 
 enum class MType {
-	Matrix, List, Int, String, Operator, Environment, None, LossFunction, Float, Bool,
+	Tensor, List, Int, String, Operator, Environment, None, LossFunction, Float, Bool,
 	Optimizer, Frame, Dataset, Dict
 };
 
@@ -81,8 +81,8 @@ public:
 		throw std::runtime_error("the \"__hash__\" hasn't been implemented");
 	}
 
-	virtual Matrix asMatrix() const {
-		throw std::runtime_error("the \"asMatrix\" hasn't been implemented");
+	virtual Tensor asTensor() const {
+		throw std::runtime_error("the \"asTensor\" hasn't been implemented");
 	}
 	virtual double asDouble() const {
 		throw std::runtime_error("the \"asDouble\" hasn't been implemented");
@@ -151,28 +151,28 @@ private:
 	QString value;
 };
 
-class MatrixObject : public MObject
+class TensorObject : public MObject
 {
 public:
-	MatrixObject(size_t row, size_t col) : MObject(MType::Matrix), data(row, col) {}
-	MatrixObject(const Matrix& m) : MObject(MType::Matrix), data(m) {}
+	TensorObject(size_t row, size_t col) : MObject(MType::Tensor), data(row, col) {}
+	TensorObject(const Tensor& m) : MObject(MType::Tensor), data(m) {}
 	virtual QVariant getValue() const override {
 		return QVariant::fromValue(data);
 	}
 	virtual void setValue(QVariant& data) override {
-		this->data = data.value<Matrix>();
+		this->data = data.value<Tensor>();
 	}
 	float* data_gpu() const {
 		return data.data_gpu();
 	}
-	Matrix* matrix_ptr() { return &data; }
-	virtual Matrix asMatrix() const override {
+	Tensor* matrix_ptr() { return &data; }
+	virtual Tensor asTensor() const override {
 		return data;
 	}
 public:
 	virtual pointer __iadd__(const pointer& other) override;
 private:
-	Matrix data;
+	Tensor data;
 };
 
 class DictObject : public MObject

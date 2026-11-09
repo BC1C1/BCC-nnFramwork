@@ -15,8 +15,8 @@ template<> struct ObjectMaker<QString> {
 template<> struct ObjectMaker<bool> {
 	static MObject::pointer make(bool v) { return makeShared<BoolObject>(v); }
 };
-template<> struct ObjectMaker<Matrix> {
-	static MObject::pointer make(const Matrix& v) { return makeShared<MatrixObject>(v); }
+template<> struct ObjectMaker<Tensor> {
+	static MObject::pointer make(const Tensor& v) { return makeShared<TensorObject>(v); }
 };
 
 struct Ref

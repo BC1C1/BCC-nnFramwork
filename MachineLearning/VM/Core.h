@@ -15,7 +15,7 @@ public:
 	using pointer = Interpreter::pointer;
 public:
 	Core();
-	void setData(const QHash<QString, Matrix>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Matrix>& testset);
+	void setData(const QHash<QString, Tensor>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Tensor>& testset);
 	void setAst(APointer ast);
 	void setObserver(const QHash<QString, Interpreter::ObserveFunction>& func);
 	void compile();

@@ -47,3 +47,8 @@ MaxPool2DOperatorNode::MaxPool2DOperatorNode(size_t H, size_t W, size_t C, size_
 	OW((W + 2 * padding - K) / stride + 1), K(K), stride(stride), padding(padding)
 {
 }
+
+FlattenOperatorGNode::FlattenOperatorGNode()
+	: GNode(GNodeType::FlattenOp)
+{
+}

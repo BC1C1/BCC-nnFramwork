@@ -46,7 +46,7 @@ public:
 	Interpreter();
 	void setCode(const QVector<Instruction>& codes);
 	void setObserveFunction(const QHash<QString, ObserveFunction>& funcs);
-	void setDataSet(const QHash<QString, Matrix>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Matrix>& testset);
+	void setDataSet(const QHash<QString, Tensor>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Tensor>& testset);
 	void run();
 private:
 	int PC = 0;

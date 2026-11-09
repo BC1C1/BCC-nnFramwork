@@ -10,14 +10,14 @@
 class CrossEntropyLoss : public LossFunction
 {
 public:
-	virtual double forward(const Matrix& pred, const Matrix& real) override;
-	virtual Matrix backward() override;
+	virtual double forward(const Tensor& pred, const Tensor& real) override;
+	virtual Tensor backward() override;
 
 private:
 	void reshape(size_t M, size_t N);
 private:
-	Matrix softmaxCache;
-	Matrix oneHotCache;
-	Matrix logsoftmaxCache;
+	Tensor softmaxCache;
+	Tensor oneHotCache;
+	Tensor logsoftmaxCache;
 };
 

@@ -15,8 +15,8 @@ public:
 	void readTrain();
 	void readTest();
 
-	Matrix trainData;
-	Matrix trainLabel;
-	Matrix testData;
-	Matrix testLabel;
+	Tensor trainData;
+	Tensor trainLabel;
+	Tensor testData;
+	Tensor testLabel;
 };

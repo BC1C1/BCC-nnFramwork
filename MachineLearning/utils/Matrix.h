@@ -1,5 +1,5 @@
 #pragma once
 #include "qmetatype.h"
-#include "TypeDefine.h"
+#include "Tensor.h"
 
-Q_DECLARE_METATYPE(Matrix)
+Q_DECLARE_METATYPE(Tensor)

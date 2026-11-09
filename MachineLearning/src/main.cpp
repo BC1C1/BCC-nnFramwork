@@ -135,7 +135,7 @@
 //}
 //
 
-void augmentShift(Matrix& batch, size_t C, size_t H, size_t W, int maxShift);
+void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift);
 
 class CifarVGGModel : public Model
 {
@@ -155,6 +155,9 @@ public:
         addConv2D("conv3", 8, 8, 64, 64, 3, 1, 1);
         addReLU("relu3");
         addMaxPool2D("pool3", 8, 8, 64, 2, 2, 0);
+
+        // flatten
+        addFlatten("fl");
 
         // 4. 全连接层
         addLinear("fc1", 1024, 128);
@@ -184,8 +187,11 @@ public:
         auto r3 = getLayer("relu3")->forward(c3);
         auto p3 = getLayer("pool3")->forward(r3);
 
+        // flatten
+        auto af = getLayer("fl")->forward(p3);
+
         // 全连接层
-        auto f1 = getLayer("fc1")->forward(p3); 
+        auto f1 = getLayer("fc1")->forward(af); 
         auto r4 = getLayer("relu4")->forward(f1);
         auto out = getLayer("fc2")->forward(r4);
 
@@ -234,7 +240,7 @@ public:
         auto observexpoint = builder.makeObserve("observe_x", { Var("x") });
         trainTemplate.on(InsertPoint::after_phase1, observexpoint);
         auto observeX = [=](const RefTable& table) {
-            Matrix batch_x = table["x"].get<Matrix>();
+            Tensor batch_x = table["x"].get<Tensor>();
             augmentShift(batch_x, 3, 32, 32, 3);
             table["x"].set(batch_x);
         };
@@ -259,8 +265,8 @@ public:
             Ref totalRef = table[total];
             int correct_cnt = correctRef.get<int>();
             int total_cnt = totalRef.get<int>();
-            auto y_pred_matrix = table[y].get<Matrix>();
-            auto y_real_matrix = table[naming::real(y)].get<Matrix>();
+            auto y_pred_matrix = table[y].get<Tensor>();
+            auto y_real_matrix = table[naming::real(y)].get<Tensor>();
             size_t M = y_pred_matrix.rows();
             size_t N = y_pred_matrix.cols();
             bool* bools = launchOneHotAndCompare(y_pred_matrix.data_gpu(), y_real_matrix.data_gpu(), M, N);
@@ -355,8 +361,8 @@ public:
             Ref totalRef = table[total_test];
             int correct_cnt = correctRef.get<int>();
             int total_cnt = totalRef.get<int>();
-            auto y_pred_matrix = table[y].get<Matrix>();
-            auto y_real_matrix = table[naming::real(y)].get<Matrix>();
+            auto y_pred_matrix = table[y].get<Tensor>();
+            auto y_real_matrix = table[naming::real(y)].get<Tensor>();
             size_t M = y_pred_matrix.rows();
             size_t N = y_pred_matrix.cols();
             bool* bools = launchOneHotAndCompare(y_pred_matrix.data_gpu(), y_real_matrix.data_gpu(), M, N);
@@ -402,11 +408,11 @@ int main() {
     return 0;
 }
 
-void augmentShift(Matrix& batch, size_t C, size_t H, size_t W, int maxShift)
+void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift)
 {
     assert(batch.cols() == C * H * W);
     const size_t N = batch.rows();
-    Matrix out = Matrix::zeroMatrix(N, C * H * W);
+    Tensor out = Tensor::zero(N, C * H * W);
     float* random_values;
     cudaMallocAsync_throw(&random_values, sizeof(float) * N * 2);
     launchFillUniform(random_values, N * 2);

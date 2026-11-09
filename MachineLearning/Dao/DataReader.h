@@ -18,8 +18,8 @@ public:
 	//   ——文件存在、magic 合法、N 还在文件范围内（10000 < 60000 不触发裁剪），
 	//   于是测试集评估静默变成"训练集前 10000 张"。
 	// @param split - "train" 或 "t10k"
-	Matrix readPicture(size_t N, const QString& dir, const char* split);
-	Matrix readLabel(size_t N, const QString& dir, const char* split);
+	Tensor readPicture(size_t N, const QString& dir, const char* split);
+	Tensor readLabel(size_t N, const QString& dir, const char* split);
 private:
 	size_t imageNumCache = 0;
 };

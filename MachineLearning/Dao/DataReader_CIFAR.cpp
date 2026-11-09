@@ -4,8 +4,8 @@ void DataReader_CIFAR::readTrain()
 {
 	const size_t batchSize = 10000;
 	const size_t bodySize = 3 * 32 * 32;
-	trainData = Matrix(batchSize * 5, bodySize);
-	trainLabel = Matrix(batchSize * 5, 10);
+	trainData = Tensor(batchSize * 5, bodySize);
+	trainLabel = Tensor(batchSize * 5, 10);
 	float* trainLabelRawData = new float[5 * batchSize * 10]();
 	float* trainBodyRowData = new float[5 * batchSize * bodySize];
 	QString rootDir = QString::fromUtf8(PROJECT_ROOT_DIR);
@@ -56,8 +56,8 @@ void DataReader_CIFAR::readTest()
     const size_t batchSize = 10000;
     const size_t bodySize = 3 * 32 * 32;
 
-    testData = Matrix(batchSize, bodySize);
-    testLabel = Matrix(batchSize, 10);
+    testData = Tensor(batchSize, bodySize);
+    testLabel = Tensor(batchSize, 10);
     QString rootDir = QString::fromUtf8(PROJECT_ROOT_DIR);
     QString dataDir = QDir(rootDir).filePath(cfg::cifarDatasetDir);
     QString path = QDir(dataDir).filePath("test_batch.bin");

@@ -11,6 +11,10 @@ extern "C" {
 	void launchFillInplace(float* g, size_t n, float value);
 	void launchAdd(float* ga, float* gb, float* gc, size_t n);
 	void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
+	void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+		int as0, int as1, int bs0, int bs1);
+	void launchAddBroadcast(float* ga, float* gb, float* gc,
+		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
 	void launchSub(float* ga, float* gb, float* gc, size_t n);
 	void launchSubInPlace(float* ga, float* gb, size_t n);
 	void launchScaleMul(float* ga, float* gb, size_t n, float value);
@@ -37,7 +41,9 @@ extern "C" {
 	void launchLinearForward(float* x, float* W, float* b, float* result,
 		size_t in_dim, size_t out_dim, size_t N);
 	void launchReLUForward(float* x, float* out, size_t N, size_t D);
+	void launchReLU1DForward(float* ga, float* gb, size_t n);
 	void launchReLUBackward(float* grad, float* cache, float* out, size_t N, size_t D);
+	void launchReLUBackward1D(float* grad, float* cache, float* out, size_t n);
 	void launchConv2DGemmKernel(float* A, float* kernel, float* bias, float* out,
 		size_t N, size_t OH, size_t OW, size_t I, size_t O, size_t K);
 	void launchConv2DBackwardReshape(float* grad, float* dP,

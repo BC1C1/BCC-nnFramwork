@@ -5,14 +5,14 @@
 class MSELoss : public LossFunction
 {
 public:
-	virtual double forward(const Matrix& pred, const Matrix& real) override;
-	virtual Matrix backward() override;
+	virtual double forward(const Tensor& pred, const Tensor& real) override;
+	virtual Tensor backward() override;
 
 private:
 	void reshape(size_t M, size_t N);
 private:
-	Matrix pred_cache;
-	Matrix real_cache;
-	Matrix backwardCache;
+	Tensor pred_cache;
+	Tensor real_cache;
+	Tensor backwardCache;
 };
 

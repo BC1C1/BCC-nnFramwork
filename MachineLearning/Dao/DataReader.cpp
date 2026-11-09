@@ -28,7 +28,7 @@ QString findDataFile(const QString& dir, const QString& operand, const QString& 
 } // namespace
 
 
-Matrix DataReader::readPicture(size_t N, const QString& dir, const char* split) {
+Tensor DataReader::readPicture(size_t N, const QString& dir, const char* split) {
     // split 决定用哪一份：train-* 还是 t10k-*。写死成 "train" 会让测试集评估
     // 静默读成训练集的前 N 张（文件合法、N 在范围内，所以什么都不报）。
     const QString path = findDataFile(dir, QString::fromLatin1(split) + "-images", "idx3-ubyte");
@@ -36,14 +36,14 @@ Matrix DataReader::readPicture(size_t N, const QString& dir, const char* split) 
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         qDebug() << "cannot open" << path;
-        return Matrix();
+        return Tensor();
     }
 
     // 读头
     QByteArray head = file.read(16);
     if (head.size() != 16) {
         qDebug() << "cannot read header";
-        return Matrix();
+        return Tensor();
     }
 
     qint32 magic = qFromBigEndian<qint32>((const uchar*)head.data());
@@ -54,11 +54,11 @@ Matrix DataReader::readPicture(size_t N, const QString& dir, const char* split) 
     // 校验
     if (magic != 0x00000803) {
         qDebug() << "bad magic:" << magic;
-        return Matrix();
+        return Tensor();
     }
     if (rows != 28 || cols != 28) {
         qDebug() << "unexpected size:" << rows << cols;
-        return Matrix();
+        return Tensor();
     }
     if (N > (size_t)numImgs) {
         qDebug() << "N > numImgs, clipping:" << N << "->" << numImgs;
@@ -69,10 +69,10 @@ Matrix DataReader::readPicture(size_t N, const QString& dir, const char* split) 
     if (allPix.size() != (int)(N * rows * cols)) {
         qDebug() << "pixel data incomplete:" << allPix.size()
             << "expected" << N * rows * cols;
-        return Matrix();
+        return Tensor();
     }
 
-    Matrix ret({ N, (size_t)(rows * cols) });
+    Tensor ret({ (int)N, (rows * cols) });
     float* cpuData = new float[N * rows * cols];
     const char* base = allPix.constData();
     for (size_t i = 0; i < N; i++) {
@@ -87,14 +87,14 @@ Matrix DataReader::readPicture(size_t N, const QString& dir, const char* split) 
     return ret;
 }
 
-Matrix DataReader::readLabel(size_t N, const QString& dir, const char* split)
+Tensor DataReader::readLabel(size_t N, const QString& dir, const char* split)
 {
     const QString path = findDataFile(dir, QString::fromLatin1(split) + "-labels", "idx1-ubyte");
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
     {
         qDebug() << "cannot open" << path;
-        return Matrix();
+        return Tensor();
     }
 
     // 标签文件头固定8字节
@@ -102,7 +102,7 @@ Matrix DataReader::readLabel(size_t N, const QString& dir, const char* split)
     if (head.size() != 8)
     {
         qDebug() << "cannot read label header";
-        return Matrix();
+        return Tensor();
     }
 
     qint32 magic = qFromBigEndian<qint32>((const uchar*)head.data());
@@ -112,7 +112,7 @@ Matrix DataReader::readLabel(size_t N, const QString& dir, const char* split)
     if (magic != 0x00000801)
     {
         qDebug() << "bad label magic:" << magic;
-        return Matrix();
+        return Tensor();
     }
 
     if (N > (size_t)numLabels)
@@ -125,11 +125,11 @@ Matrix DataReader::readLabel(size_t N, const QString& dir, const char* split)
     if (labelBuf.size() != (int)N)
     {
         qDebug() << "label data incomplete:" << labelBuf.size() << "expected" << N;
-        return Matrix();
+        return Tensor();
     }
 
     // 输出 N*10
-    Matrix ret({ N, 10 });
+    Tensor ret({ (int)N, 10 });
     const unsigned char* base = reinterpret_cast<const unsigned char*>(labelBuf.constData());
     float* cpuData = new float[N * 10]();   // 值初始化：只写 one-hot 的一位，其余必须确定是 0
     for (size_t i = 0; i < N; ++i)

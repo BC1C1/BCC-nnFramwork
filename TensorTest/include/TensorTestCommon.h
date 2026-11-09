@@ -100,11 +100,11 @@ constexpr double kExactTol = 1e-12;
 // 接口清单分别在 T10_Conv.h / T11_RowIndex.h 顶部。实现之后置 1。
 // ---------------------------------------------------------------------------
 #ifndef TT_ENABLE_CONV_TEST
-#define TT_ENABLE_CONV_TEST 0
+#define TT_ENABLE_CONV_TEST 1
 #endif
 
 #ifndef TT_ENABLE_ROWIDX_TEST
-#define TT_ENABLE_ROWIDX_TEST 0
+#define TT_ENABLE_ROWIDX_TEST 1
 #endif
 
 inline bool exact(double a, double b) { return std::fabs(a - b) < kExactTol; }

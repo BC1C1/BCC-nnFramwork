@@ -1,6 +1,6 @@
 #include "MSELoss.h"
 
-double MSELoss::forward(const Matrix& pred, const Matrix& real)
+double MSELoss::forward(const Tensor& pred, const Tensor& real)
 {
     auto M = pred.rows();
     auto N = pred.cols();
@@ -12,7 +12,7 @@ double MSELoss::forward(const Matrix& pred, const Matrix& real)
     return launchMSELossForward(pred.data_gpu(), real.data_gpu(), M, N);
 }
 
-Matrix MSELoss::backward()
+Tensor MSELoss::backward()
 {
     size_t M = pred_cache.rows();
     size_t N = pred_cache.cols();
@@ -24,6 +24,6 @@ void MSELoss::reshape(size_t M, size_t N)
 {
     // 其实N不会变
     if (backwardCache.rows() != M || backwardCache.cols() != N) {
-        backwardCache = Matrix(M, N);
+        backwardCache = Tensor(M, N);
     }
 }

@@ -73,6 +73,48 @@ extern "C" void launchAddInPlace(float* ga, float* gb, size_t M, size_t N) {
 	addInPlaceKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N);
 }
 
+// add 2d broadcast kernel
+__global__ void add2dBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	size_t M, size_t N, int as0, int as1, int bs0, int bs1) {
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= M || j >= N) return;
+	gc[i * N + j] = ga[i * as0 + j * as1] + gb[i * bs0 + j * bs1];
+}
+
+extern "C" void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+	int as0, int as1, int bs0, int bs1) {
+	dim3 threads = { 16, 16 };
+	dim3 blocks = {
+		static_cast<unsigned int>((threads.x + N - 1) / threads.x),
+		static_cast<unsigned int>((threads.y + M - 1) / threads.y)
+	};
+	add2dBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, as0, as1, bs0, bs1);
+}
+
+// add broadcast kernel
+__global__ void addBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= total) return;
+	int aidx = 0, bidx = 0, r = i;
+	for (int k = 0; k < rank; k++) {
+		int s = cs[k];
+		int t = r / s;
+		r %= s;
+		aidx += t * as[k];
+		bidx += t * bs[k];
+	}
+	gc[i] = ga[aidx] + gb[bidx];
+}
+
+extern "C" void launchAddBroadcast(float* ga, float* gb, float* gc,
+	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + total - 1) / threads;
+	addBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
+}
+
 // sub kernel
 __global__ void subKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc, size_t n) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -497,7 +539,7 @@ extern "C" void launchCol2im(float* ga, float* gb, size_t N, size_t C, size_t H,
 		static_cast<unsigned int>((threads.y + OH * OW - 1) / threads.y),
 		static_cast<unsigned int>((threads.z + N - 1) / threads.z)
 	};
-	col2imKernel << <blocks, threads, 0, getStream() >> > (ga, gb, N, C, H, W, OH, OW, ksize, stride, padding);
+	col2imKernel<<<blocks, threads, 0, getStream()>>>(ga, gb, N, C, H, W, OH, OW, ksize, stride, padding);
 }
 
 // slice rows by index
@@ -516,7 +558,7 @@ extern "C" void launchSliceRowsByIndex(float* ga, float* gb, size_t M, size_t N,
 	unsigned int bx = static_cast<unsigned int>((threads.x + N - 1) / threads.x);
 	unsigned int by = static_cast<unsigned int>((threads.y + tc - 1) / threads.y);
 	dim3 blocks{ bx, by };
-	sliceRowsByIndex << <blocks, threads, 0, getStream() >> > (ga, gb, tc, N, idx);
+	sliceRowsByIndex<<<blocks, threads, 0, getStream()>>>(ga, gb, tc, N, idx);
 }
 
 // random
@@ -614,6 +656,18 @@ extern "C" void launchReLUForward(float* x, float* out, size_t N, size_t D) {
 	reLUForwardKernel << <blocks, threads, 0, getStream() >> > (x, out, N, D);
 }
 
+__global__ void reLU1DForwardKernel(float* __restrict__ ga, float* __restrict__ gb, size_t n) {
+	size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= n) return;
+	gb[i] = fmaxf(0.0f, ga[i]);
+}
+
+extern "C" void launchReLU1DForward(float* ga, float* gb, size_t n) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + n - 1) / threads;
+	reLU1DForwardKernel << <blocks, threads, 0, getStream() >> > (ga, gb, n);
+}
+
 // ReLU backward kernel
 __global__ void reLUBackwardKernel(float* __restrict__ grad, float* __restrict__ cache,
 	float* __restrict__ out, size_t N, size_t D) {
@@ -630,6 +684,18 @@ extern "C" void launchReLUBackward(float* grad, float* cache, float* out, size_t
 		static_cast<unsigned int>((threads.y + N - 1) / threads.y)
 	};
 	reLUBackwardKernel << <blocks, threads, 0, getStream() >> > (grad, cache, out, N, D);
+}
+
+__global__ void reLUBackward1DKernel(float* grad, float* cache, float* out, size_t n) {
+	size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= n) return;
+	out[i] = cache[i] == 0 ? 0 : grad[i];
+}
+
+extern "C" void launchReLUBackward1D(float* grad, float* cache, float* out, size_t n) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + n - 1) / threads;
+	reLUBackward1DKernel << <blocks, threads, 0, getStream() >> > (grad, cache, out, n);
 }
 
 // conv2D forward gemm kernel

@@ -17,20 +17,20 @@ void Model::addOutput(GPointer var, const QString& name) {
 	graph.outputs.insert(var);
 }
 
-void Model::bindInput(const QString& inputName, const Matrix& inputData) {
+void Model::bindInput(const QString& inputName, const Tensor& inputData) {
 	dataSet[inputName] = inputData;
 }
 
-void Model::bindInputTest(const QString& inputName, const Matrix& inputData)
+void Model::bindInputTest(const QString& inputName, const Tensor& inputData)
 {
 	testset[inputName] = inputData;
 }
 
-void Model::bindOutputTarget(const QString& outputName, const Matrix& outputData) {
+void Model::bindOutputTarget(const QString& outputName, const Tensor& outputData) {
 	dataSet[naming::real(outputName)] = outputData;
 }
 
-void Model::bindOutputTest(const QString& outputName, const Matrix& outputData)
+void Model::bindOutputTest(const QString& outputName, const Tensor& outputData)
 {
 	testset[naming::real(outputName)] = outputData;
 }
@@ -65,7 +65,7 @@ void Model::addReLU(const QString& name) {
 	else throw std::runtime_error("layer already exists: " + name.toStdString());
 }
 
-void Model::addConv2D(const QString name, size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding) {
+void Model::addConv2D(const QString& name, size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding) {
 	auto obj = makeShared<Conv2DOperatorNode>(H, W, I, O, K, stride, padding);
 	obj->setName(name);
 	auto iter = layers.find(name);
@@ -74,8 +74,18 @@ void Model::addConv2D(const QString name, size_t H, size_t W, size_t I, size_t O
 	else throw std::runtime_error("layer already exists: " + name.toStdString());
 }
 
-void Model::addMaxPool2D(const QString name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding) {
+void Model::addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding) {
 	auto obj = makeShared<MaxPool2DOperatorNode>(H, W, C, K, stride, padding);
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
+void Model::addFlatten(const QString& name)
+{
+	auto obj = makeShared<FlattenOperatorGNode>();
 	obj->setName(name);
 	auto iter = layers.find(name);
 	if (iter == layers.end())

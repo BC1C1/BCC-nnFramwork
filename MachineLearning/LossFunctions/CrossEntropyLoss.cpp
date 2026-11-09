@@ -1,10 +1,12 @@
 #include "CrossEntropyLoss.h"
 
-double CrossEntropyLoss::forward(const Matrix& pred, const Matrix& real)
+double CrossEntropyLoss::forward(const Tensor& pred, const Tensor& real)
 {
     // pred is value
-    size_t M = pred.rows(); // M point
-    size_t N = pred.cols(); // N class
+    if (pred.rank() != 2)
+        throw std::runtime_error("only matrix for pred in cross entropy loss function");
+    size_t M = pred.dim(0); // M point
+    size_t N = pred.dim(1); // N class
     reshape(M, N);
     oneHotCache = real; // 不需要reshape
     launchLogSoftmax(pred.data_gpu(), softmaxCache.data_gpu(), logsoftmaxCache.data_gpu(), M, N);
@@ -13,9 +15,9 @@ double CrossEntropyLoss::forward(const Matrix& pred, const Matrix& real)
     return -sum / M;
 }
 
-Matrix CrossEntropyLoss::backward()
+Tensor CrossEntropyLoss::backward()
 {
-    size_t rows = softmaxCache.rows();
+    size_t rows = softmaxCache.dim(0);
     launchSubInPlace(softmaxCache.data_gpu(), oneHotCache.data_gpu(), softmaxCache.size());
     launchScaleMulInPlace(softmaxCache.data_gpu(), softmaxCache.size(), 1.0 / rows);
     return softmaxCache;
@@ -23,8 +25,8 @@ Matrix CrossEntropyLoss::backward()
 
 void CrossEntropyLoss::reshape(size_t M, size_t N)
 {
-    if (logsoftmaxCache.rows() != M || logsoftmaxCache.cols() != N) {
-        logsoftmaxCache = Matrix(M, N);
-        softmaxCache = Matrix(M, N);
+    if (logsoftmaxCache.dim(0) != M || logsoftmaxCache.dim(1) != N) {
+        logsoftmaxCache = Tensor(M, N);
+        softmaxCache = Tensor(M, N);
     }
 }
