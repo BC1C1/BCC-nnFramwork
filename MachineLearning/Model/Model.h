@@ -51,6 +51,7 @@ public:
 	void addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
 		size_t padding = 0);
 	void addFlatten(const QString& name);
+	void addAdd(const QString& name);
 	GPointer getLayer(const QString& name);
 	QPair<Graph, QHash<QString, GPointer>> getGraphData();
 	void run();

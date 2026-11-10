@@ -19,6 +19,6 @@ find_package(Qt5 REQUIRED COMPONENTS Core)
 add_subdirectory(Tensor) 
 add_subdirectory(TensorTest)
 
-add_subdirectory(Matrix)
-add_subdirectory(MatrixTest)
+# add_subdirectory(Matrix)
+# add_subdirectory(MatrixTest)
 add_subdirectory(MachineLearning)

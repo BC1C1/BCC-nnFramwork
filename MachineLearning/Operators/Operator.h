@@ -223,3 +223,23 @@ private:
 	std::array<int, 8> shape = {};
 	int rank = 0;
 };
+
+class AddOp : public Operator
+{
+public:
+	AddOp() {}
+	virtual ~AddOp() {}
+	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+		assert(matrixes.size() == 2);
+		const Tensor& x1 = *matrixes[0];
+		const Tensor& x2 = *matrixes[1];
+		return { x1 + x2 };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+		assert(matrixes.size() == 1);
+		const Tensor& grad = *matrixes[0];
+		return { grad.clone(), grad.clone() };
+	}
+};

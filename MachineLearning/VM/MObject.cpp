@@ -37,6 +37,9 @@ OperatorObject::OperatorObject(const QString& opName, StringIntHash&& configData
 	else if (opName == "FlattenOperator") {
 		op = makeShared<FlattenOperator>();
 	}
+	else if (opName == "AddOperator") {
+		op = makeShared<AddOp>();
+	}
 }
 
 pointer OperatorObject::getParams() {
@@ -170,7 +173,8 @@ pointer TensorObject::__iadd__(const pointer& other) {
 	{
 	case MType::Tensor: {
 		auto obj = (TensorObject*)(other.get());
-		launchAddInPlace(data_gpu(), obj->data_gpu(), data.rows(), data.cols());
+		//launchAddInPlace(data_gpu(), obj->data_gpu(), data.rows(), data.cols());
+		data += obj->data;
 		result = makeShared<NoneObject>();
 		break;
 	}

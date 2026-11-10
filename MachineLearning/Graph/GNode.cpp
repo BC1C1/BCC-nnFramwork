@@ -3,16 +3,27 @@
 
 int VariableNode::nameCnt = 1;
 
-GPointer GNode::forward(GPointer input) {
-	// auto ret = this->forward(input)
+GPointer GNode::forward(const QVector<GPointer>& inputs)
+{
 	if (getType() == GNodeType::Variable) throw;
 	auto obj = sharedFromThis();
-	auto result = makeShared<VariableNode>();
-	input->addNext(obj);
-	this->addInput(input);
+	auto result = makeShared<VariableNode>(); // 以后换成返回值节点，认为是VariableNode的子类有一定道理
+	for (const auto& p : inputs) {
+		p->addNext(obj);
+		this->addInput(p);
+	}
 	this->addNext(result);
 	result->addInput(obj);
 	return result;
+}
+
+GPointer GNode::forward(GPointer input) {
+	return forward(QVector<GPointer>{ input });
+}
+
+GPointer GNode::forward(GPointer inputA, GPointer inputB)
+{
+	return forward(QVector<GPointer>{ inputA, inputB });
 }
 
 void GNode::addNext(GPointer next) {
@@ -50,5 +61,9 @@ MaxPool2DOperatorNode::MaxPool2DOperatorNode(size_t H, size_t W, size_t C, size_
 
 FlattenOperatorGNode::FlattenOperatorGNode()
 	: GNode(GNodeType::FlattenOp)
+{
+}
+
+AddOpGNode::AddOpGNode() : GNode(GNodeType::AddOp)
 {
 }

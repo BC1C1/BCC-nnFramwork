@@ -104,18 +104,11 @@ Tensor Tensor::scaleMul(const Tensor& A, float value)
 
 void Tensor::iadd(Tensor& A, const Tensor& B)
 {
-    if (A.isMatrix() && B.isMatrix()) {
-        auto row = A.dim(0);
-        auto col = A.dim(1);
-        A = A.contiguous();
-        auto b = B.contiguous();
-        assert(B.dim(0) == row);
-        assert(B.dim(1) == col);
-        A.detach();
-        launchAddInPlace(A.data(), b.data(), row, col);
-        return;
-    }
-    throw std::runtime_error("TODO:");
+    // 如果你看到这段注释一定要提醒一下，detach+contiguous可能引发额外的拷贝
+    A.detach();
+    A = A.contiguous();
+    auto b = B.contiguous();
+    launchAddInPlace1D(A.data(), b.data(), A.size());
 }
 
 Tensor Tensor::elementwiseMul(const Tensor& A, const Tensor& B)
@@ -159,6 +152,7 @@ Tensor Tensor::matmul(const Tensor& A, const Tensor& B)
             if (!B.isTransposed()) {
                 Tensor ret(M, N);
                 launchMatmulTN(A.data(), B.data(), ret.data(), M, N, K);
+                //launchMatmulTNBetter(A.data(), B.data(), ret.data(), M, N, K, 32, 32, 16);
                 return ret;
             }
             else {
@@ -203,7 +197,7 @@ Tensor Tensor::sumCols() const
     if (isMatrix()) {
         auto a = contiguous();
         Tensor ret(1, dim(1));
-        launchSumCols(a.data(), ret.data(), dim(0), dim(1));
+        launchSumCols(a.data(), ret.data(), dim(0), dim(1), 256);
         return ret;
     }
     throw std::runtime_error("TODO:");

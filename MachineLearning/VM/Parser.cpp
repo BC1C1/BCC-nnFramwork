@@ -213,6 +213,13 @@ QVector<APointer> Parser::parseAllDefines() {
 			statements.append(d);
 			break;
 		}
+		case GNodeType::AddOp: {
+			auto obj = (AddOpGNode*)(op.get());
+			QString name = "AddOperator";
+			auto d = makeShared<OperatorDefineANode>(name, obj->name);
+			statements.append(d);
+			break;
+		}
 		case GNodeType::Variable:
 		default:
 			break;

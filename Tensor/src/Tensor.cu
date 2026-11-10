@@ -1,4 +1,5 @@
 #include "cuda_utils.h"
+#include <stdexcept>
 // all ptr is in gpu
 // operator never malloc. Temporary assignments don't count
 // default is out place, unless has "in place" suffix
@@ -71,6 +72,20 @@ extern "C" void launchAddInPlace(float* ga, float* gb, size_t M, size_t N) {
 		static_cast<unsigned int>((threads.y + M - 1) / threads.y)
 	};
 	addInPlaceKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N);
+}
+
+// add in place 1d kernel
+__global__ void addInPlace1DKernel(float* __restrict__ ga, float* __restrict__ gb, size_t n) {
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= n) return;
+	ga[i] += gb[i];
+}
+
+extern "C" void launchAddInPlace1D(float* ga, float* gb, size_t n) {
+	if (n == 0) return;
+	unsigned int threads = 256;
+	unsigned int blocks = (n + threads - 1) / threads;
+	addInPlace1DKernel << <blocks, threads, 0, getStream() >> > (ga, gb, n);
 }
 
 // add 2d broadcast kernel
@@ -217,89 +232,6 @@ __global__ void matmulNNKernel(float* __restrict__ ga, float* __restrict__ gb, f
 			auto c = idx % BK + BK * tk;
 			blocka[idx] = (r < M && c < K) ? ga[r * K + c] : 0.0f;
 		}
-		// 假设很完美
-		//for (int idx = tid; idx < BM * BK; idx += nthreads * 4) {
-		//	auto r = idx / BK + blockIdx.y * BM;
-		//	auto c = idx % BK + BK * tk;
-		//	float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
-		//	reinterpret_cast<float4*>(blocka + idx)[0] = val;
-		//}
-		// 考虑右边界，约束1：c+4<K 约束2：c+4<BK*(tk+1).
-		// 我们假设填充0，那么约束2更硬，实际上没有填0，假设1不成立，那么不需要判2
-		//for (int idx = tid; idx < BM * BK; idx += nthreads * 4) {
-		//	auto r = idx / BK + blockIdx.y * BM;
-		//	auto c = idx % BK + BK * tk;
-		//	if (c + 4 < K && c + 4 < BK * (tk + 1)) {
-		//		float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
-		//		reinterpret_cast<float4*>(blocka + idx)[0] = val;
-		//	}
-		//	else {
-		//		for (int i = 0; i < 4; i++) {
-		//			blocka[idx] = (r < M && c + i < K) ? ga[r * K + c + i] : 0.0f;
-		//		}
-		//	}
-		//}
-		// 这样做对吗，对于约束1，违反的话我们要补充0，对于约束2，应该算一下“还需要填多少”，而不是无脑填4个
-		//for (int i = tid; i < BM * BK; i += nthreads) {
-		//	int idx = i * 4;
-		//	auto r = idx / BK + blockIdx.y * BM;
-		//	auto c = idx % BK + BK * tk;
-		//	if (c + 3 < K && c + 3 < BK * (tk + 1)) {
-		//		float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
-		//		reinterpret_cast<float4*>(blocka + idx)[0] = val;
-		//	}
-		//	else {
-		//		auto end_num = BK * (tk + 1) - c;
-		//		for (int j = 0; j < end_num; j++) {
-		//			blocka[idx + j] = (r < M && c + j < K) ? ga[r * K + c + j] : 0.0f;
-		//		}
-		//	}
-		//}
-		// 刚才修复了一些错误，现在考虑下边界，如果下边界越界了直接就填0，也许应该这样写
-		//float4 val = { 0, 0, 0, 0 };
-		//for (int i = 0; i < BM * BK; i += nthreads) {
-		//	int idx = i * 4;
-		//	auto r = idx / BK + blockIdx.y * BM;
-		//	auto c = idx % BK + BK * tk;
-		//	if (r < M) {
-		//		if (c + 3 < K && c + 3 < BK * (tk + 1)) {
-		//			val = reinterpret_cast<float4*>(ga + r * K + c)[0];
-		//			reinterpret_cast<float4*>(blocka + idx)[0] = val;
-		//		}
-		//		else {
-		//			auto end_num = BK * (tk + 1) - c;
-		//			for (int j = 0; j < end_num; j++) {
-		//				blocka[idx + j] = (r < M && c + j < K) ? ga[r * K + c + j] : 0.0f;
-		//			}
-		//		}
-		//	}
-		//	else {
-		//		if (c + 3 < K && c + 3 < BK * (tk + 1)) {
-		//			reinterpret_cast<float4*>(blocka + idx)[0] = val;
-		//		}
-		//		else {
-		//			auto end_num = BK * (tk + 1) - c;
-		//			for (int j = 0; j < end_num; j++) {
-		//				blocka[idx + j] = 0.0f;
-		//			}
-		//		}
-		//	}
-		//} // 但是可能还不如直接在上一个版本的if里添加r<M的需求，因为分支多可能串行
-		//for (int i = tid; i < BM * BK / 4; i += nthreads) {
-		//	int idx = i * 4;
-		//	auto r = idx / BK + blockIdx.y * BM;
-		//	auto c = idx % BK + BK * tk;
-		//	if (r < M && c + 3 < K && c + 3 < BK * (tk + 1)) {
-		//		float4 val = reinterpret_cast<float4*>(ga + r * K + c)[0];
-		//		reinterpret_cast<float4*>(blocka + idx)[0] = val;
-		//	}
-		//	else {
-		//		auto end_num = BK * (tk + 1) - c;
-		//		for (int j = 0; j < end_num; j++) {
-		//			blocka[idx + j] = (r < M && c + j < K) ? ga[r * K + c + j] : 0.0f;
-		//		}
-		//	}
-		//}// 要求BK mod 4 == 0
 		for (int idx = tid; idx < BK * BN; idx += nthreads) {
 			auto r = idx / BN + BK * tk;
 			auto c = idx % BN + blockIdx.x * BN;
@@ -401,6 +333,110 @@ extern "C" void launchMatmulTN(float* ga, float* gb, float* gc, size_t M, size_t
 	matmulTNKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, K);
 }
 
+// better matmul_tn kernel
+// BM/BN/BK 是编译期常量且必须是 2 的幂：除模全部退化成移位
+namespace {
+	constexpr int log2floor(size_t n) { return n <= 1 ? 0 : 1 + log2floor(n >> 1); }
+}
+
+template<size_t BM, size_t BN, size_t BK>
+__global__ void matmulTNBetterKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	size_t M, size_t N, size_t K) {
+	constexpr int reg_row = 4, reg_col = 4, reg_K = 4;
+	constexpr int regA_size = reg_K * reg_row;
+	constexpr int regB_size = reg_K * reg_col;
+	constexpr int ret_size = reg_row * reg_col;
+	constexpr size_t BN_PAD = BN + 1;          // B tile 每行多一个 float，消跨行 bank conflict
+	constexpr int LOG2_BM = log2floor(BM);
+	constexpr int LOG2_BN = log2floor(BN);
+	constexpr size_t MASK_BM = BM - 1;
+	constexpr size_t MASK_BN = BN - 1;
+
+	extern __shared__ float smem[];
+	float* blockA = smem;                      // [BK][BM] 列主序
+	float* blockB = smem + BK * BM;            // [BK][BN_PAD]
+
+	float regA[regA_size], regB[regB_size];
+	float ret[ret_size] = { 0.0f };
+
+	const unsigned tid = threadIdx.y * blockDim.x + threadIdx.x;
+	const unsigned nthreads = blockDim.x * blockDim.y;
+	const size_t TK = (K + BK - 1) / BK;
+
+	for (size_t tk = 0; tk < TK; tk++) {
+		// A：全局读连续 BM 个 float
+		for (unsigned idx = tid; idx < BK * BM; idx += nthreads) {
+			const size_t k = (idx >> LOG2_BM) + BK * tk;
+			const size_t m = (idx & MASK_BM) + blockIdx.y * BM;
+			blockA[idx] = (k < K && m < M) ? ga[k * M + m] : 0.0f;
+		}
+		// B：写进带 padding 的 tile
+		for (unsigned idx = tid; idx < BK * BN; idx += nthreads) {
+			const size_t r = idx >> LOG2_BN;
+			const size_t c = idx & MASK_BN;
+			const size_t k = r + BK * tk;
+			const size_t n = c + blockIdx.x * BN;
+			blockB[r * BN_PAD + c] = (k < K && n < N) ? gb[k * N + n] : 0.0f;
+		}
+		__syncthreads();
+
+		constexpr int RK = (int)(BK / reg_K);
+#pragma unroll
+		for (int rk = 0; rk < RK; rk++) {
+#pragma unroll
+			for (int ri = 0; ri < regA_size; ri++) {
+				const int k_idx = ri / reg_row + rk * reg_K;
+				const int i_idx = ri % reg_row + threadIdx.y * reg_row;
+				regA[ri] = blockA[k_idx * BM + i_idx];
+			}
+#pragma unroll
+			for (int rj = 0; rj < regB_size; rj++) {
+				const int k_idx = rj / reg_col + rk * reg_K;
+				const int j_idx = rj % reg_col + threadIdx.x * reg_col;
+				regB[rj] = blockB[k_idx * BN_PAD + j_idx];
+			}
+#pragma unroll
+			for (int ci = 0; ci < reg_row; ci++) {
+#pragma unroll
+				for (int cj = 0; cj < reg_col; cj++) {
+#pragma unroll
+					for (int k = 0; k < reg_K; k++) {
+						ret[ci * reg_col + cj] += regA[k * reg_row + ci] * regB[k * reg_col + cj];
+					}
+				}
+			}
+		}
+		__syncthreads();
+	}
+#pragma unroll
+	for (int ci = 0; ci < reg_row; ci++) {
+#pragma unroll
+		for (int cj = 0; cj < reg_col; cj++) {
+			const size_t row = blockIdx.y * BM + threadIdx.y * reg_row + ci;
+			const size_t col = blockIdx.x * BN + threadIdx.x * reg_col + cj;
+			if (row < M && col < N) {
+				gc[row * N + col] = ret[ci * reg_col + cj];
+			}
+		}
+	}
+}
+
+extern "C" void launchMatmulTNBetter(float* ga, float* gb, float* gc,
+	size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK) {
+	constexpr size_t cBM = 64, cBN = 64, cBK = 16;
+	constexpr unsigned kRegRow = 4, kRegCol = 4;
+	static_assert((cBM & (cBM - 1)) == 0 && (cBN & (cBN - 1)) == 0 && (cBK & (cBK - 1)) == 0,
+		"matmulTNBetter: BM/BN/BK must be powers of two");
+
+	if (BM != cBM || BN != cBN || BK != cBK)
+		throw std::invalid_argument("matmulTNBetter: tile is fixed at (64,64,16) at compile time");
+
+	constexpr size_t sharedSize = (cBK * cBM + cBK * (cBN + 1)) * sizeof(float);
+	dim3 threads((unsigned)(cBN / kRegCol), (unsigned)(cBM / kRegRow));
+	dim3 blocks((unsigned)((N + cBN - 1) / cBN), (unsigned)((M + cBM - 1) / cBM));
+	matmulTNBetterKernel<cBM, cBN, cBK> << <blocks, threads, sharedSize, getStream() >> > (ga, gb, gc, M, N, K);
+}
+
 // sum rows kernel, get Column vector
 __global__ void sumRowsKernel(float* __restrict__ ga, float* __restrict__ gb, size_t M, size_t N) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -417,20 +453,33 @@ extern "C" void launchSumRows(float* ga, float* gb, size_t M, size_t N) {
 	sumRowsKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N);
 }
 
-// sum cols kernel, get row vector
-__global__ void sumColsKernel(float* __restrict__ ga, float* __restrict__ gb, size_t M, size_t N) {
+// better sum cols
+__global__ void sumColsKernel(float* __restrict__ ga, float* __restrict__ gb,
+	size_t M, size_t N, size_t K) {
 	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
 	if (j >= N) return;
+
+	size_t row0 = (size_t)i * K;
+	if (row0 >= M) return;
+	size_t row_end = row0 + K; if (row_end > M) row_end = M;
+
 	float value = 0;
-	for (size_t i = 0; i < M; i++)
-		value += ga[i * N + j];
-	gb[j] = value;
+	for (size_t r = row0; r < row_end; r++)
+		value += ga[r * N + j];
+
+	atomicAdd(&gb[j], value);
 }
 
-extern "C" void launchSumCols(float* ga, float* gb, size_t M, size_t N) {
-	unsigned int threads = 256;
-	unsigned int blocks = (threads + N - 1) / threads;
-	sumColsKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N);
+extern "C" void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K) {
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((N + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	cudaMemsetAsync(gb, 0, N * sizeof(float), getStream());
+	sumColsKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N, K);
 }
 
 // sum kernel
@@ -699,52 +748,135 @@ extern "C" void launchReLUBackward1D(float* grad, float* cache, float* out, size
 }
 
 // conv2D forward gemm kernel
-__global__ void conv2DGemmKernel(float* __restrict__ A, float* __restrict__ kernel,
-	float* __restrict__ bias, float* __restrict__ out,
-	size_t N, size_t OH, size_t OW, size_t I, size_t O, size_t K) {
-	// A is ((N OH OW), (I K K)), kernel is (O, (I K K)), bias is (1, O), 
-	// out is ((N OH OW), O) -> (N, (O OH OW))
-	unsigned int o = blockIdx.z * blockDim.z + threadIdx.z;
-	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
-	unsigned int n = blockIdx.x * blockDim.x + threadIdx.x;
-	if (o >= O || i >= OH * OW || n >= N) return;
-
-	const size_t IKK = I * K * K;                          // 内层长度
-	const float* Av = A + (n * OH * OW + i) * IKK;         // 本行的 A
-	const float* Kv = kernel + o * IKK;                    // 本行的权重
-
-	float value = 0.0f;
-
-	if (IKK % 4 == 0) {
-		const size_t IKK4 = IKK / 4;
-		float4 acc = make_float4(0.f, 0.f, 0.f, 0.f);      // 4 个独立累加器，顺便打断依赖链
-		for (size_t k = 0; k < IKK4; ++k) {
-			const float4 a = *reinterpret_cast<const float4*>(Av + k * 4);
-			const float4 b = *reinterpret_cast<const float4*>(Kv + k * 4);
-			acc.x = fmaf(a.x, b.x, acc.x);
-			acc.y = fmaf(a.y, b.y, acc.y);
-			acc.z = fmaf(a.z, b.z, acc.z);
-			acc.w = fmaf(a.w, b.w, acc.w);
-		}
-		value = (acc.x + acc.y) + (acc.z + acc.w);          // 树形归约
-	}
-	else {
-		for (size_t k = 0; k < IKK; ++k)
-			value += Av[k] * Kv[k];
-	}
-
-	value += bias[o];
-	out[i + o * OH * OW + n * OH * OW * O] = value;
+namespace c2d {
+	constexpr int BM = 64;
+	constexpr int BN = 64;
+	constexpr int BK = 16;
+	constexpr int TM = 4;
+	constexpr int TN = 4;
+	constexpr int PAD = 1;
+	constexpr int NTHREADS = (BM / TM) * (BN / TN);   // 256
+	constexpr int A_F4 = BM * BK / 4;             // 256
+	constexpr int B_F4 = BN * BK / 4;             // 256
 }
 
-extern "C" void launchConv2DGemmKernel(float* A, float* kernel, float* bias, float* out,
-	size_t N, size_t OH, size_t OW, size_t I, size_t O, size_t K) {
-	auto threads = dim3{ 4, 16, 4 };
-	unsigned int dx = static_cast<unsigned int>((threads.x + N - 1) / threads.x);
-	unsigned int dy = static_cast<unsigned int>((threads.y + OH * OW - 1) / threads.y);
-	unsigned int dz = static_cast<unsigned int>((threads.z + O - 1) / threads.z);
-	dim3 blocks = { dx, dy, dz };
-	conv2DGemmKernel << <blocks, threads, 0, getStream() >> > (A, kernel, bias, out, N, OH, OW, I, O, K);
+// C[M,O] = A[M,IKK] * W[O,IKK]^T   （TN GEMM）
+// A:   [M][IKK] row-major，M = N*OH*OW
+// W:   [O][IKK] row-major
+// out: [N][O][OH*OW]
+__global__ __launch_bounds__(c2d::NTHREADS)
+void conv2DGemmTiledKernel(const float* __restrict__ A,
+	const float* __restrict__ W,
+	const float* __restrict__ bias,
+	float* __restrict__ out,
+	size_t M, size_t O, size_t IKK, size_t OHW)
+{
+	using namespace c2d;
+	__shared__ float sA[BM][BK + PAD];
+	__shared__ float sB[BN][BK + PAD];
+	__shared__ float sOut[BN][BM + PAD];
+
+	const int tx = threadIdx.x, ty = threadIdx.y;
+	const int tid = ty * blockDim.x + tx;
+	const size_t m0 = (size_t)blockIdx.y * BM;
+	const size_t n0 = (size_t)blockIdx.x * BN;
+
+	const bool aligned = (IKK & 3) == 0;   // 唯一判决
+
+	float acc[TM][TN] = {};
+
+	for (size_t k0 = 0; k0 < IKK; k0 += BK) {
+		if (aligned) {
+			// ---- float4 路径（原代码，不动）----
+#pragma unroll
+			for (int f = tid; f < A_F4; f += NTHREADS) {
+				int m = f / (BK / 4), k4 = f % (BK / 4);
+				size_t gm = m0 + m;
+				float4 v = make_float4(0, 0, 0, 0);
+				if (gm < M && (k0 + k4 * 4 + 3) < IKK)
+					v = *reinterpret_cast<const float4*>(A + gm * IKK + k0 + k4 * 4);
+				sA[m][k4 * 4 + 0] = v.x; sA[m][k4 * 4 + 1] = v.y;
+				sA[m][k4 * 4 + 2] = v.z; sA[m][k4 * 4 + 3] = v.w;
+			}
+#pragma unroll
+			for (int f = tid; f < B_F4; f += NTHREADS) {
+				int n = f / (BK / 4), k4 = f % (BK / 4);
+				size_t gn = n0 + n;
+				float4 v = make_float4(0, 0, 0, 0);
+				if (gn < O && (k0 + k4 * 4 + 3) < IKK)
+					v = *reinterpret_cast<const float4*>(W + gn * IKK + k0 + k4 * 4);
+				sB[n][k4 * 4 + 0] = v.x; sB[n][k4 * 4 + 1] = v.y;
+				sB[n][k4 * 4 + 2] = v.z; sB[n][k4 * 4 + 3] = v.w;
+			}
+		}
+		else {
+			// ---- 标量路径：按元素搬，无对齐要求 ----
+#pragma unroll
+			for (int f = tid; f < BM * BK; f += NTHREADS) {
+				int m = f / BK, kk = f % BK;
+				size_t gm = m0 + m, gk = k0 + kk;
+				sA[m][kk] = (gm < M && gk < IKK) ? A[gm * IKK + gk] : 0.f;
+			}
+#pragma unroll
+			for (int f = tid; f < BN * BK; f += NTHREADS) {
+				int n = f / BK, kk = f % BK;
+				size_t gn = n0 + n, gk = k0 + kk;
+				sB[n][kk] = (gn < O && gk < IKK) ? W[gn * IKK + gk] : 0.f;
+			}
+		}
+		__syncthreads();
+
+		// ---- MAC：与原来完全一致 ----
+#pragma unroll
+		for (int k = 0; k < BK; ++k) {
+			float ra[TM], rb[TN];
+#pragma unroll
+			for (int i = 0; i < TM; ++i) ra[i] = sA[ty * TM + i][k];
+#pragma unroll
+			for (int j = 0; j < TN; ++j) rb[j] = sB[tx * TN + j][k];
+#pragma unroll
+			for (int i = 0; i < TM; ++i)
+#pragma unroll
+				for (int j = 0; j < TN; ++j)
+					acc[i][j] = fmaf(ra[i], rb[j], acc[i][j]);
+		}
+		__syncthreads();
+	}
+
+	// ---- epilogue：不动 ----
+#pragma unroll
+	for (int j = 0; j < TN; ++j)
+#pragma unroll
+		for (int i = 0; i < TM; ++i)
+			sOut[tx * TN + j][ty * TM + i] = acc[i][j];
+	__syncthreads();
+
+#pragma unroll
+	for (int idx = tid; idx < BN * BM; idx += NTHREADS) {
+		int o_local = idx / BM, m_local = idx % BM;
+		size_t gm = m0 + m_local, go = n0 + o_local;
+		if (gm < M && go < O) {
+			size_t n = gm / OHW, is = gm % OHW;
+			out[n * OHW * O + go * OHW + is] = sOut[o_local][m_local] + bias[go];
+		}
+	}
+}
+
+extern "C" void launchConv2DGemmKernel(float* A, float* W, float* bias, float* out,
+	size_t N, size_t OH, size_t OW,
+	size_t I, size_t O, size_t K)
+{
+	using namespace c2d;
+	const size_t OHW = OH * OW;
+	const size_t M = N * OHW;
+	const size_t IKK = I * K * K;
+
+	dim3 threads(BN / TN, BM / TM);   // (16, 16)
+	dim3 blocks((unsigned)((O + BN - 1) / BN),
+		(unsigned)((M + BM - 1) / BM));
+
+	conv2DGemmTiledKernel << <blocks, threads, 0, getStream() >> > (
+		A, W, bias, out, M, O, IKK, OHW);
 }
 
 // conv2D backward reshape kernel

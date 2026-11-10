@@ -141,66 +141,82 @@ class CifarVGGModel : public Model
 {
 public:
     CifarVGGModel() {
-        // 1. 第一层卷积块
-        addConv2D("conv1", 32, 32, 3, 32, 3, 1, 1); // H,W,In,Out,K,Stride,Pad
-        addReLU("relu1");
-        addMaxPool2D("pool1", 32, 32, 32, 2, 2, 0); // H,W,C,K,Stride,Pad
+        // Stage 1: 32x32 (提取浅层特征)
+        addConv2D("c1", 32, 32, 3, 32, 3, 1, 1);
+        addReLU("r1");
 
-        // 2. 第二层卷积块
-        addConv2D("conv2", 16, 16, 32, 64, 3, 1, 1);
-        addReLU("relu2");
-        addMaxPool2D("pool2", 16, 16, 64, 2, 2, 0);
+        addConv2D("c2", 32, 32, 32, 32, 3, 1, 1);
+        addReLU("r2");
+        addConv2D("c3", 32, 32, 32, 32, 3, 1, 1);
+        addAdd("add1"); // c3_out + c1_out
+        addReLU("r3");
 
-        // 3. 第三层卷积块
-        addConv2D("conv3", 8, 8, 64, 64, 3, 1, 1);
-        addReLU("relu3");
-        addMaxPool2D("pool3", 8, 8, 64, 2, 2, 0);
+        // Stage 2: 16x16 (降采样，通道翻倍)
+        addConv2D("c4", 32, 32, 32, 64, 3, 2, 1);
+        addReLU("r4");
+        addConv2D("c5", 16, 16, 64, 64, 3, 1, 1);
+        addConv2D("c6", 32, 32, 32, 64, 1, 2, 0); // 1x1 卷积用于捷径对齐
+        addAdd("add2"); // c5_out + c6_out
+        addReLU("r5");
 
-        // flatten
-        addFlatten("fl");
+        // Stage 3: 8x8 (继续降采样，加深网络)
+        addConv2D("c7", 16, 16, 64, 128, 3, 2, 1);
+        addReLU("r6");
+        addConv2D("c8", 8, 8, 128, 128, 3, 1, 1);
+        addConv2D("c9", 16, 16, 64, 128, 1, 2, 0); // 1x1 卷积用于捷径对齐
+        addAdd("add3"); // c8_out + c9_out
+        addReLU("r7");
 
-        // 4. 全连接层
-        addLinear("fc1", 1024, 128);
-        addReLU("relu4");
-        addLinear("fc2", 128, 10);
+        // Head: 保留空间信息，不要直接干到 1x1
+        addMaxPool2D("maxpool", 8, 8, 128, 2, 2); // 从 8x8 池化到 4x4，保留空间细节
+        addFlatten("flat"); // 输出 128 * 4 * 4 = 2048 维
 
-        // 设置默认参数
-        setOptimizer("Adam");
-        setLossFunction("CrossEntropy");
+        // 加一个隐藏层，最后映射到 10 类
+        addLinear("l1", 2048, 128);
+        addReLU("r8");
+        addLinear("l2", 128, 10);
     }
 
     virtual void forward() override {
         auto x = makeInput("x");
 
-        // 卷积块 1
-        auto c1 = getLayer("conv1")->forward(x);
-        auto r1 = getLayer("relu1")->forward(c1);
-        auto p1 = getLayer("pool1")->forward(r1);
+        // Stage 1
+        auto c1 = getLayer("c1")->forward(x);
+        auto r1 = getLayer("r1")->forward(c1);
+        auto c2 = getLayer("c2")->forward(r1);
+        auto r2 = getLayer("r2")->forward(c2);
+        auto c3 = getLayer("c3")->forward(r2);
+        auto add1 = getLayer("add1")->forward(c3, c1); // 汇合
+        auto r3 = getLayer("r3")->forward(add1);
 
-        // 卷积块 2
-        auto c2 = getLayer("conv2")->forward(p1);
-        auto r2 = getLayer("relu2")->forward(c2);
-        auto p2 = getLayer("pool2")->forward(r2);
+        // Stage 2
+        auto c4 = getLayer("c4")->forward(r3);
+        auto r4 = getLayer("r4")->forward(c4);
+        auto c5 = getLayer("c5")->forward(r4);
+        auto c6 = getLayer("c6")->forward(r3); // 捷径
+        auto add2 = getLayer("add2")->forward(c5, c6);
+        auto r5 = getLayer("r5")->forward(add2);
 
-        // 卷积块 3
-        auto c3 = getLayer("conv3")->forward(p2);
-        auto r3 = getLayer("relu3")->forward(c3);
-        auto p3 = getLayer("pool3")->forward(r3);
+        // Stage 3
+        auto c7 = getLayer("c7")->forward(r5);
+        auto r6 = getLayer("r6")->forward(c7);
+        auto c8 = getLayer("c8")->forward(r6);
+        auto c9 = getLayer("c9")->forward(r5); // 捷径
+        auto add3 = getLayer("add3")->forward(c8, c9);
+        auto r7 = getLayer("r7")->forward(add3);
 
-        // flatten
-        auto af = getLayer("fl")->forward(p3);
-
-        // 全连接层
-        auto f1 = getLayer("fc1")->forward(af); 
-        auto r4 = getLayer("relu4")->forward(f1);
-        auto out = getLayer("fc2")->forward(r4);
+        // Head
+        auto pool = getLayer("maxpool")->forward(r7);
+        auto flat = getLayer("flat")->forward(pool);
+        auto l1 = getLayer("l1")->forward(flat);
+        auto r8 = getLayer("r8")->forward(l1);
+        auto out = getLayer("l2")->forward(r8);
 
         addOutput(out, "y");
     }
     virtual void declare(FlowBuilder& builder) override {
         auto trainTemplate = builder.makeTrainTemplate();
         auto& trainHooks = *trainTemplate.hooks;
-        // 训练轮数改回来
         Var epochs("epochs"), patience("patience"), noImprove("noImprove");
         Var max_acc("max_acc"), cur_acc("cur_acc");
         auto initBlock = ast::makeBlock({

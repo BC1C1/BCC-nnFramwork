@@ -11,6 +11,7 @@ extern "C" {
 	void launchFillInplace(float* g, size_t n, float value);
 	void launchAdd(float* ga, float* gb, float* gc, size_t n);
 	void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
+	void launchAddInPlace1D(float* ga, float* gb, size_t n);
 	void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
 		int as0, int as1, int bs0, int bs1);
 	void launchAddBroadcast(float* ga, float* gb, float* gc,
@@ -25,8 +26,10 @@ extern "C" {
 		size_t BM, size_t BN, size_t BK);
 	void launchMatmulNT(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
 	void launchMatmulTN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
+	//void launchMatmulTNBetter(float* ga, float* gb, float* gc,
+	//	size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK);
 	void launchSumRows(float* ga, float* gb, size_t M, size_t N);
-	void launchSumCols(float* ga, float* gb, size_t M, size_t N);
+	void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K);
 	double launchSumKernel(float* g, size_t n);
 	void launchIm2col(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,
 		size_t ksize, size_t stride, size_t padding);

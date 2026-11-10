@@ -93,6 +93,16 @@ void Model::addFlatten(const QString& name)
 	else throw std::runtime_error("layer already exists: " + name.toStdString());
 }
 
+void Model::addAdd(const QString& name)
+{
+	auto obj = makeShared<AddOpGNode>();
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
 GPointer Model::getLayer(const QString& name) {
 	auto iter = layers.find(name);
 	if (iter == layers.end())

@@ -10,7 +10,7 @@
 
 enum class GNodeType {
 	Variable, 
-	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, FlattenOp
+	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, FlattenOp, AddOp
 };
 
 class GNode : public QEnableSharedFromThis<GNode>
@@ -22,7 +22,9 @@ public:
 	virtual ~GNode() = default;
 	virtual GNodeType getType() { return type; }
 	virtual void setName(const QString& name) = 0;
+	GPointer forward(const QVector<GPointer>& inputs);
 	GPointer forward(GPointer input);
+	GPointer forward(GPointer inputA, GPointer inputB);
 	void addNext(GPointer next);
 	void addInput(GPointer input);
 	QVector<QWeakPointer<GNode>>& getInputs() { return inputs; }
@@ -91,6 +93,15 @@ class FlattenOperatorGNode : public GNode
 {
 public:
 	FlattenOperatorGNode();
+	virtual void setName(const QString& name) { this->name = name; }
+	virtual QString getName() const override { return name; }
+	QString name;
+};
+
+class AddOpGNode : public GNode
+{
+public:
+	AddOpGNode();
 	virtual void setName(const QString& name) { this->name = name; }
 	virtual QString getName() const override { return name; }
 	QString name;
