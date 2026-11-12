@@ -145,12 +145,18 @@ inline void t13_1()
 
     BatchNormOp op(BatchNormOp::BatchNormConfig{ C, 0.9f, eps });
     auto params = op.getParams();
-    T_CHECK(params.size() == 2 && params[0].size() == 4 && params[1].size() == 4,
-            "getParams 应返回 {{γ,dW,mW,vW},{β,db,mb,vb}}");
-    T_CHECK(params[0][0]->isSameShape(*params[1][0]) && params[0][0]->dim(1) == (size_t)C,
+    T_CHECK(params.size() == 2, "getParams 应返回 γ 与 β 两组，实际 %d 组", params.size());
+    if (params.size() != 2) return;
+    T_CHECK(params[0].w && params[0].g && params[0].m && params[0].v &&
+            params[1].w && params[1].g && params[1].m && params[1].v,
+            "OperatorParam 的 w/g/m/v 都不应为空");
+    T_CHECK(params[0].w->isSameShape(*params[1].w) && params[0].w->dim(1) == (size_t)C,
             "γ / β 的形状应为 (1,%d)", C);
-    upload(*params[0][0], gamma);
-    upload(*params[1][0], beta);
+    // BN 的 γ/β 不参与 weight decay：两组都应是 ADAM（无衰减），不是 ADAMW。
+    T_CHECK(params[0].type == OptimizerConfig::ADAM && params[1].type == OptimizerConfig::ADAM,
+            "BN 的 γ/β 应标记为 ADAM（不衰减）");
+    upload(*params[0].w, gamma);
+    upload(*params[1].w, beta);
 
     Tensor x(N, C, H, W);
     const std::vector<float> hx = makeData((size_t)N * C * H * W, 3101u, -2.0f, 2.0f);
@@ -185,8 +191,8 @@ inline void t13_2()
 
     BatchNormOp op(BatchNormOp::BatchNormConfig{ C, 0.9f, eps });
     auto params = op.getParams();
-    upload(*params[0][0], gamma);
-    upload(*params[1][0], beta);
+    upload(*params[0].w, gamma);
+    upload(*params[1].w, beta);
 
     Tensor x(N, C, H, W);
     const std::vector<float> hx = makeData((size_t)N * C * H * W, 3201u, -2.0f, 2.0f);
@@ -213,8 +219,8 @@ inline void t13_2()
                                                     wantDgamma, wantDbeta);
 
     expectVec(download(d[0]), wantDx, kFloatTol, "BN dx");
-    expectVec(download(*params[0][1]), wantDgamma, kFloatTol, "BN dγ");
-    expectVec(download(*params[1][1]), wantDbeta, kFloatTol, "BN dβ");
+    expectVec(download(*params[0].g), wantDgamma, kFloatTol, "BN dγ");
+    expectVec(download(*params[1].g), wantDbeta, kFloatTol, "BN dβ");
 }
 
 // ---------------------------------------------------------------------------
@@ -233,8 +239,8 @@ inline void t13_3()
 
     BatchNormOp op(BatchNormOp::BatchNormConfig{ C, 1.0f, eps });
     auto params = op.getParams();
-    upload(*params[0][0], gamma);
-    upload(*params[1][0], beta);
+    upload(*params[0].w, gamma);
+    upload(*params[1].w, beta);
 
     Tensor x1(N, C, H, W), x2(N, C, H, W);
     const std::vector<float> hx1 = makeData((size_t)N * C * H * W, 3401u, -2.0f, 2.0f);
@@ -274,8 +280,8 @@ inline void t13_4()
 
     BatchNormOp op(BatchNormOp::BatchNormConfig{ C, 0.9f, eps });
     auto params = op.getParams();
-    upload(*params[0][0], gamma);
-    upload(*params[1][0], beta);
+    upload(*params[0].w, gamma);
+    upload(*params[1].w, beta);
 
     Tensor x({ N, C, K });
     const std::vector<float> hx = makeData((size_t)N * C * K, 3601u, -2.0f, 2.0f);
@@ -304,8 +310,8 @@ inline void t13_4()
     const std::vector<float> wantDx = bnop::backward(hg, N, C, K, hx, var, gamma, eps,
                                                     wantDgamma, wantDbeta);
     expectVec(download(d[0]), wantDx, kFloatTol, "BN dx（rank=3）");
-    expectVec(download(*params[0][1]), wantDgamma, kFloatTol, "BN dγ（rank=3）");
-    expectVec(download(*params[1][1]), wantDbeta, kFloatTol, "BN dβ（rank=3）");
+    expectVec(download(*params[0].g), wantDgamma, kFloatTol, "BN dγ（rank=3）");
+    expectVec(download(*params[1].g), wantDbeta, kFloatTol, "BN dβ（rank=3）");
 }
 
 inline void runT13()

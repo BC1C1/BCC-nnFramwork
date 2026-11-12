@@ -236,7 +236,7 @@ class OperatorObject : public MObject
 {
 public:
 	OperatorObject(const QString& opName, QVariantHash&& configData);
-	pointer getParams();
+	//pointer getParams();
 	virtual pointer __forward__(const pointer& list) override;
 	virtual pointer __backward__(const pointer& list) override;
 	QSharedPointer<Operator> getData() { return op; }

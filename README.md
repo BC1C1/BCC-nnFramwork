@@ -1,365 +1,531 @@
-# MachineLearning
+# MachineLearning_cmake
 
-从零手写的 C++ / CUDA 卷积网络，跑 MNIST 与 Fashion-MNIST。
+一个从零手写的 C++/CUDA 卷积神经网络。矩阵乘、im2col 卷积、BatchNorm、Adam、交叉熵，
+全是自己的 kernel，不依赖 cuBLAS / cuDNN / PyTorch。
 
-没有框架、没有 cuBLAS、没有 cuDNN —— 矩阵运算、im2col 卷积、最大池化、
-log-softmax 交叉熵、Adam，全部自己写 kernel。张量常驻显存，
-`Matrix` 是一个带引用计数的句柄。
+说白了就是闲得蛋疼造轮子：想知道一个卷积网络从显存分配、GEMM 分块、卷积反向一路到训练循环，
+每一块都自己写出来是什么样。所以这里没什么工程上的克制 —— 能自己写的都自己写了，
+连训练循环都没交给 C++ 硬编码，而是摊成一段脚本，读得懂、改得动、拆得开。
 
-这是一个**学习项目**：目的是把每一步都亲手实现并验证一遍，不是为了刷分。
-所以代码里解释「为什么这么写」的注释比重很高，测试也写得比一般练习项目认真。
+当前进度：CIFAR-10 上 ResNet-20 跑到 **89%**（100 epoch，batch 64），还在接着折腾。
 
-当前状态：**GPU 训练**。30 轮 test acc —— MNIST **0.9902**、Fashion-MNIST **0.9286**；
-显存稳定在 **393 MiB**；MNIST 跑满 30 轮含每轮两次评估约 90 秒。
+---
+
+## 快速开始
+
+### 依赖
+
+| 依赖 | 版本 / 说明 |
+|---|---|
+| CMake | ≥ 3.20 |
+| Visual Studio | 2022（生成器 `Visual Studio 17 2022`） |
+| CUDA Toolkit | 12.x，默认编译 `sm_89`；换卡改顶层 `CMakeLists.txt:11` 的 `CMAKE_CUDA_ARCHITECTURES` |
+| Qt5 | 只需要 `Core` 模块（容器、字符串、`QFile`），通过 `QTDIR` 环境变量定位 |
+| OpenMP | `find_package(OpenMP REQUIRED)`，用于少量 host 端并行 |
+
+没有其它第三方库。GPU 需要支持 `cudaMallocAsync`（CUDA 11.2+）。
+
+### 构建
+
+```bat
+:: cmd 下用 %QTDIR%，PowerShell 下换成 $env:QTDIR
+cmake -B build -DCMAKE_PREFIX_PATH=%QTDIR%
+:: 跑实验用 Release，Debug 只用来调试
+cmake --build build --config Release
+```
+
+产物：
+
+- `build/MachineLearning/Release/MachineLearning.exe` —— 训练程序
+- `build/TensorTest/Release/TensorTest.exe` —— Tensor 与算子测试
+
+顶层 `CMakeLists.txt` 只构建三个 target：`Tensor`（静态库）、`TensorTest`、`MachineLearning`。
+`Matrix` 和 `MatrixTest` 的 `add_subdirectory` 已经注释掉了 —— 那是上一版实现，
+被 `Tensor` 取代，代码还留在仓库里但不再参与编译。
+
+### 数据
+
+CIFAR-10 的 Python 版二进制包，解压后放到仓库根目录的 `CIFAR-10-100/`：
+
+```
+CIFAR-10-100/
+  data_batch_1.bin ... data_batch_5.bin   # 每个 10000 × (1 + 3072) 字节
+  test_batch.bin
+```
+
+路径不是硬编码的绝对路径：`CMakeLists.txt` 里通过 `PROJECT_ROOT_DIR` 编译宏把源码根目录
+传进去，`DataReader_CIFAR` 再用 `QDir(root).filePath(cfg::cifarDatasetDir)` 拼出完整路径。
+换数据集改 `config/SuperParam.h` 里的 `cifarDatasetDir` 一处即可。
+
+### 运行
+
+```bash
+./build/MachineLearning/Release/MachineLearning.exe
+```
+
+训练过程只往 stdout 打日志（每个 epoch 一行 loss 和验证集 acc，训练结束后一行 final acc），
+没有写文件、没有 checkpoint。想看历史结果就重定向：
+
+```bash
+./build/MachineLearning/Release/MachineLearning.exe > train.log 2>&1
+```
+
+### 调参
+
+超参散在三个地方，各有各的归属：
+
+| 位置 | 管什么 |
+|---|---|
+| `config/SuperParam.h` | 学习率 `1e-3`、一阶动量 `0.9`、二阶动量 `0.999`、`eps = 1e-8`、默认 batch、数据集目录名 |
+| `declare()` | 训练轮数、patience、学习率衰减策略、增广强度、日志打印 |
+| `main()` | batch size、损失函数、优化器名 |
+
+例外是 AdamW 的 weight decay：它硬编码在 `Optimizer.cpp` 的 `launchAdamWUpdateKernel(... , 5e-2)`
+里，改它得动代码。
+
+### 测试
+
+```bash
+./build/TensorTest/Release/TensorTest.exe
+```
+
+退出码等于失败用例数，全绿为 0，可以直接挂 CTest。每组测试用 try/catch 隔离，
+一组抛异常不会带走后面几组；`stdout` 设成了无缓冲，进程真崩了也能看到最后一行。
 
 ---
 
 ## 目录结构
 
 ```
-MachineLearning_cmake/
-├── CMakeLists.txt              顶层：声明 CXX + CUDA，CUDA_ARCHITECTURES=89
-├── Matrix/                     静态库：矩阵核心（全部设备端）
-│   ├── include/TypeDefine.h      Matrix 类 + MatrixData（引用计数、显存持有）
-│   ├── include/cuda_bridge.h     33 个 launch* 启动函数声明（extern "C"）
-│   ├── include/cuda_utils.h      cudaMalloc_throw、cuRAND 生成器单例
-│   └── src/Matrix.cu             全部 kernel 与 launch 实现
-├── MatrixTest/                 测试程序
-│   ├── include/GpuTestCommon.h   显式 cudaMemcpy 的上传/下载、LCG 造数、断言
-│   ├── include/GpuTestElementwise.h  元素级算子
-│   ├── include/GpuTestMatmul.h       GEMM 三变体
-│   ├── include/GpuTestReduce.h       归约
-│   ├── include/GpuTestConv.h         im2col / col2im / convGemm / maxpool
-│   ├── include/GpuTestSlice.h        按索引挑行
-│   ├── include/GpuTestData.h         平移增强 / 随机填充
-│   ├── include/GpuTestModel.h        层 / 损失 / 优化器
-│   ├── include/GpuTest.h             总入口
-│   ├── include/{MatmulTest,Im2ColTest,Col2ImTest,Dispatchers,TestCommon}.h
-│   │                             CPU 版测试，已摘出编译，留作参考
-│   └── src/main.cpp              退出码 = 失败条数
-├── MachineLearning/            控制台程序
-│   ├── Layers/                   Conv2D / Linear / ReLU / MaxPool2D / Layer
-│   ├── LossFunctions/            CrossEntropyLoss / MSELoss / LossFunction
-│   ├── Optimizer/                Optimizer 是 Adam 实现，SGD 只是接口名
-│   ├── Model/                    Model：层容器 + 前后向 + JSON 建网
-│   ├── Dao/                      DataReader：读 idx 文件、两种命名约定都试
-│   ├── config/SuperParam.h       超参数 + 网络结构 JSON + datasetDir
-│   ├── utils/Utils.h             空壳
-│   └── src/main.cpp              训练循环 + 评估
-├── MNIST/                       train-images.idx3-ubyte 等四个文件（不进仓库）
-└── fashion/                     train-images-idx3-ubyte 等四个文件（不进仓库）
-```
+Tensor/                 张量库：存储、视图、全部 kernel（可独立编译）
+  include/Tensor.h        Tensor / View / Storage 的公开接口
+  include/cuda_bridge.h   extern "C" 的 launch* 声明，C++ 与 .cu 的唯一接口
+  include/cuda_utils.h    launch 错误检查、stream 获取
+  src/Tensor.cpp          分派层：形状检查、广播、选 kernel
+  src/Tensor.cu           全部 __global__ kernel 与 launch 包装
 
-依赖方向：`MatrixTest → Matrix`，`MachineLearning → Matrix`。
+TensorTest/             张量库的测试，15 组；不链 MachineLearning（T13 只借 Operators 的头文件）
+  include/T1_Basic.h ... T15_LabelSmoothing.h
+  src/T14_matmul_bench.cu   T14 的基准实现（需要 .cu 编译）
 
----
+MachineLearning/        训练主体：算子、静态图、训练脚本的 DSL、损失、优化器
+  Operators/              算子：Conv2D / Linear / BatchNorm / ReLU / MaxPool2D / Flatten / Add
+  Graph/                  静态图节点（GNode）与图数据结构
+  VM/                     训练脚本的 DSL：AstNode / Parser / Compiler / Interpreter / FlowBuilder / MObject
+  Model/                  Model 基类：建图、绑定数据、启动 VM
+  LossFunctions/          CrossEntropy（含 label smoothing）/ MSE
+  Optimizer/              Adam / AdamW 的更新逻辑
+  Dao/                    数据读取（CIFAR-10、MNIST/Fashion-MNIST）
+  config/SuperParam.h     超参常量
+  src/main.cpp            一个完整例子：CIFAR-10 上的 ResNet-20
 
-## 构建
-
-### 依赖
-
-- CMake ≥ 3.20
-- CUDA Toolkit（实测 13.4），`CMAKE_CUDA_ARCHITECTURES=89`
-- Qt5 Core —— **只用来做 JSON 解析、文件读取和路径拼接，没有 GUI**
-- 不再需要 AVX2：host 侧的矩阵运算已经全部搬走
-
-### 生成与编译
-
-```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
-```
-
-### Windows 上踩过的坑
-
-1. 装了多个 VS 实例时，上面那条 `-G` 会挑到其中一个。要指定用哪个，加
-   `-DCMAKE_GENERATOR_INSTANCE="C:/Program Files/Microsoft Visual Studio/2022/Community"`。
-   注意这跟 PATH 里解析到哪个 `cmake.exe` **是两个独立的开关**。
-2. 命令行 configure 时，MSBuild 的 CUDA 工具链靠 `CUDA_PATH_V13_4` 找 nvcc，
-   需要在当前 shell 里先设好这个环境变量。
-3. `set(CMAKE_CUDA_ARCHITECTURES 89)` **必须放在任何 `add_executable` 之前**。
-   放后面不会报错，只是静默失效 —— 生成出来的 cubin 还是 nvcc 的默认架构
-   （用 `cuobjdump -lelf` 能看出来）。
-4. **重新链接时会失败（LNK1104），如果目标 exe 正在运行。** 训练跑着的时候
-   想重编，得先停掉它。
-5. 用 VS 直接打开 `build/MachineLearning.sln` 也行。改了 `CMakeLists.txt` 不用手动重配，
-   ZERO_CHECK 会在下次构建时自动重新 configure；但**在属性页里改的任何设置，
-   下次 configure 都会被抹掉** —— 要改就改 CMakeLists。
-6. 从 VS 里按 F5 启动默认是 **Debug 配置**（`/Od`、`/RTC1`），会慢好几倍。
-   测性能请跑 `build\MachineLearning\Release\MachineLearning.exe`。
-
-### 数据
-
-四个 `.idx` 文件放在仓库根目录下的 `MNIST/` 或 `fashion/` 里，`SuperParam.h`
-的 `datasetDir` 指向其中一个（**绝对路径** —— 相对路径会跟着工作目录走，
-而这个程序是从 `build\MachineLearning\Release\` 启动的）。
-
-**两套命名的差异，换数据集时唯一要留意的坑：**
-
-| 数据集 | 文件名 |
-|---|---|
-| MNIST | `train-images.idx3-ubyte`（**点号**） |
-| Fashion-MNIST | `train-images-idx3-ubyte`（**连字符**） |
-
-`DataReader` 的 `findDataFile` 两种都试，所以切换时只需要改 `datasetDir` 一行。
-
-⚠ 换数据集时**不要只改训练集**：`readPicture` / `readLabel` 收一个 `split`
-参数（`"train"` / `"t10k"`），四个调用点必须各自传对。这个参数是后加的 ——
-在它之前测试集评估读的其实是训练集，而因为 `10000 < 60000` 不触发裁剪，
-**整个过程静默无提示**，报出来的"测试集准确率"其实是训练集前 10000 张。
-
-### 运行
-
-```powershell
-build\MachineLearning\Release\MachineLearning.exe   # 训练
-build\MatrixTest\Release\MatrixTest.exe             # 测试
+Matrix/ MatrixTest/     第一版实现（CPU/CUDA 矩阵 + 旧测试），已不参与构建
+MachineLearning/Layers/ 旧的 Layer 抽象（Conv2D/Linear/ReLU/MaxPool2D），已被 Operators 取代
+tools/loc.py            代码行数统计小工具
 ```
 
 ---
 
-## 网络结构
+## 分层架构
 
-`config/SuperParam.h::getModel()` 里是一段 JSON，`Model::loadFromJson` 解析它建网。
-加层、改层不用动 C++。
+主干是下面五层，每层只依赖它下面那一层；最上面的 `main.cpp` 不算基础设施，只是使用者：
 
-| 层 | 参数 | 输出 |
-|---|---|---|
-| 输入 | | (N, 784) |
-| Conv2D | 1→32, k=3, s=1, p=1 | (N, 32·28·28) |
-| ReLU | | |
-| MaxPool2D | k=2, s=2 | (N, 32·14·14) = (N, 6272) |
-| Linear | 6272→128 | (N, 128) |
-| ReLU | | |
-| Linear | 128→10 | (N, 10)，logits |
-| CrossEntropyLoss | 内含 log-softmax | 标量 |
+```
+  main.cpp (Model 子类)
+        │  用 add* 描述网络，用 declare() 写训练脚本
+        ▼
+  Model / FlowBuilder          训练流程的模板与钩子
+        │  生成训练脚本的 AST
+        ▼
+  VM: Parser → Compiler → Interpreter
+        │  AST → 栈式字节码 → 逐条执行
+        ▼
+  Graph (GNode)                静态计算图：前向拓扑 + 反向拓扑
+        │
+        ▼
+  Operators                    每个算子的 forward / backward / 参数
+        │
+        ▼
+  Tensor                       显存、视图、kernel
+```
 
-### 维度的秩推导
+### 1. Tensor：存储与视图
 
-建网时用一个 `QVector<size_t> dimlist` 逐层传递当前形状，每层声明自己需要几维
-（`layerDimMap`：conv2d/maxpool2d = 3，linear = 1）：
+四个类型，职责分得很清楚：
 
-- 当前秩 < 该层需要的秩 → **JSON 必须显式给**新增维度（首次进卷积要写
-  `inputdim`/`inputH`/`inputW`）
-- 当前秩 ≥ 需要 → 自动从 `dimlist` 推导；JSON 里若也写了，只做校验（不一致时
-  打印 warning，然后用推导值）
-- `linear` 会清空 `dimlist` 只留输出维度；`relu` 不碰它
-
-### 数据布局
-
-所有张量都是 `Matrix`，形状写成 `(N, C*H*W)` —— 一张图的所有通道拍平在一行，
-通道优先（`c*H*W + h*W + w`）。没有真正的四维张量，全靠这个约定撑着。
-
-代价是 `Conv2D` 前向要把 `(N·OH·OW, OC)` 重排成 `(N, OC·OH·OW)`，反向开头再
-逆重排 —— 这两步现在是 `launchConv2DGemmKernel` / `launchConv2DBackwardReshape`
-两个 kernel。
-
----
-
-## 训练配置
-
-| 项 | 值 |
+| 类型 | 职责 |
 |---|---|
-| 数据 | 60000 张；shuffle 后前 5000 作验证集，剩 55000 训练 |
-| batch | 64 |
-| 轮数 | 30 |
-| 优化器 | **Adam**（lr 0.001、β₁ 0.9、β₂ 0.999、ε 1e-8） |
-| 学习率衰减 | 验证集不提升时减半 |
-| 权重初始化 | `randn × sqrt(2 / fan_in)`（He），由 cuRAND 生成，固定种子 42 |
-| 数据增强 | 每张图随机平移 ±3 像素（kernel 实现） |
-| 测试集 | 10000 张，只在最后跑一次 |
+| `Controller` | 一块裸显存：`float* data_gpu`、长度、引用计数 |
+| `Storage` | 引用计数句柄，`cudaMallocAsync` 分配、归零释放；`detach()` 做写时复制（COW） |
+| `View` | 形状与布局：`shape[8]`、`stride[8]`、`offset`、`rank`；`reshape` / `permute` / `broadcastTo` 都在这一层 |
+| `Tensor` | 用户看到的对象：`Storage` + `View`，负责分派到 kernel |
 
-### 显存占用
+几个必须知道的约定：
 
-**稳定在 393 MiB**。构成大致是：
+- **`data()` 返回的是「这个视图第一个元素的地址」**，即 `data_gpu() + offset()`。直接拿
+  `data_gpu()` 只在 `offset == 0` 时才对。
+- **拷贝共享存储**。`Tensor b = a;` 之后两者指向同一块显存；`fill()` / `iadd()` 这类原地写
+  会先 `detach()`，触发 COW 复制。要独立副本用 `clone()`。
+- **视图是零拷贝的**。`transpose()` 只是改 stride；`broadcastTo()` 把广播维的 stride 置 0。
+  `view()` 要求连续（否则抛 `discontiguous tensor cannot get view`），`reshape()` 会自动
+  `contiguous()` 兜底。
+- **`col2im` 的输出必须先清零**。它的 kernel 是散射累加（同一个位置会被多个 patch 命中），
+  而 `cudaMallocAsync` 不清零，所以调用方要先 `Tensor::zero(...)`。
 
-| 项 | 大小 |
+kernel 按用途分组：
+
+| 组 | kernel |
 |---|---|
-| `images` (60000, 784) float | 179 MiB |
-| `validImgs` + `validLabels` (5000) | 15 MiB |
-| CUDA 上下文 + cuRAND 生成器 | 50~60 MiB |
-| 各层权重与缓冲（训练态） | 几个 MiB |
+| 搬运 | `gather`（按视图收拢）、`fill`、`sliceRowsByIndex`（按行索引取子集） |
+| 逐元素 | `add` / `sub` / `scaleMul` / `elementwiseMul`，各有「同形」「2D 广播」「任意 rank 广播」三档 |
+| 矩阵乘 | `matmulNN`（分块 + 共享内存 + 2×2 寄存器）、`matmulNT` / `matmulTN`（朴素）、`matmulTNSplitK`（dW 专用） |
+| 卷积相关 | `im2col` / `col2im`、`conv2DGemmTiled`（64×64×16，float4 加载）、`conv2DBackwardReshape` |
+| 池化 / 激活 | `maxPool2DForward` / `maxPool2DBackward`、`reLU1DForward` / `reLUBackward1D` |
+| 归约 | `sumRows` / `sumCols` / `sum`、`sumOneDim` / `sumPowOneDim` / `sumElementwiseMulOneDim` / `sigmaOneDim` |
+| BatchNorm | `bnOutKernel`、`bnOutAndCacheKernel`、`bnBackward`、`updateRunningMiuAndVar` |
+| 损失 | `logSoftmax`、`labelSmoothing`、`MSELossForward` / `MSELossBackward` |
+| 优化器 | `adamUpdate`、`adamWUpdate`、`generalUpdateWithMomentum` |
+| 数据增广 | `shiftImg`、`flipHorizontally`、`cutout` |
+| 评测 | `oneHotAndCompare`（argmax 对拍，返回逐样本 bool） |
 
-**这里踩过一个坑，值得记下来**：评估最初用 `test_chunk = 1000` 而训练 batch 是
-64，于是每个 epoch 末尾所有层的 `reshape` 都判定"尺寸变了"、把整套缓冲重新
-分配一遍（conv2 的 `A`/`dA` 各约 226 MB），评估完再分配回去 —— **每轮一次
-约 1.5 GiB 的显存尖峰**，而低谷只有 400 MiB。让评估也用 `batchSize` 之后缓冲
-完全复用，曲线变成一条平线。
+`cuda_bridge.h` 里的 `extern "C" launch*` 是唯一边界：`Tensor.cpp` 不知道 kernel 长什么样，
+`.cu` 也不知道 `Tensor` 长什么样。加新 kernel 的流程就是「在 .cu 里写 `__global__` + `extern "C"`
+包装，在 `cuda_bridge.h` 里加声明，在 `Tensor.cpp` 里加一个方法」。
 
-### 一次循环的五个阶段
+### 2. Operators：算子与反向
 
-计时曾经按 `std::chrono` 切五段（data_prep / net_forward / loss_forward /
-net_backward / optimizer）。**GPU 版不能这么测**：kernel 是异步提交的，
-`Clock::now()` 只测到"提交完成"，不是"算完"。要恢复这个表，得在每个计时点
-后面补 `cudaDeviceSynchronize()`。
-
-### 学习率衰减
+`Operator` 是纯虚基类，只有三个方法：
 
 ```cpp
-if (validAcc > maxAcc) { maxAcc = validAcc; noImprove = 0; }
-else { noImprove++; if (noImprove > patience) { noImprove = 0; lr /= 2; } }
+virtual QVector<Tensor> forward(const QVector<Tensor*>& inputs, bool isTrain) = 0;
+virtual void backward(const QVector<Tensor*>& grads) = 0;
+virtual QVector<OperatorParam> getParams() = 0;
 ```
 
-注意 `noImprove > patience`（patience = 3）实际是"连续 5 轮不提升才减半"，
-比字面上更宽松。
+每个算子自己缓存反向要用的中间量（卷积存 im2col 后的 `A`、BN 存 `xhat`、ReLU 存输出），
+`backward` 只负责算梯度，不负责清零 —— 梯度累加由 VM 的 `INITORACCUMULATE` 指令完成。
 
-⚠ **`maxAcc` 只记录历史最优，但不回滚最优权重** —— 所以 `final acc` 是最后一轮
-的模型，不是最好的那个。
-
----
-
-## 矩阵核心
-
-`MatrixData` 持有显存指针、一个懒拷贝的 host 副本、以及引用计数；
-`Matrix` 只是句柄：拷贝构造/赋值是**共享同一块显存**（加引用计数），
-移动是转移指针，引用计数归零才 `cudaFree`。
-
-- `Matrix(0, c)` / `Matrix(r, 0)` 不分配（`data = nullptr`）
-- `cudaMalloc` 失败抛 `std::runtime_error`（`cudaMalloc_throw`）
-- 零矩阵/随机矩阵是工厂函数：`zeroMatrix` 走 fill kernel，`randnMatrix` 走 cuRAND
-
-⚠ **`Matrix::operator()` 仍然存在，但它解引用的是显存指针**，在 host 上调用即
-非法访问。所有 host 侧的读写都必须显式 `cudaMemcpy`（`MatrixTest` 的
-`upload` / `download` 就是这么做的）。
-
-三个 GEMM 变体（都在 `Matrix.cu`）：
-
-| 内核 | 形状 | 谁在用 |
+| 算子 | 前向 | 反向 |
 |---|---|---|
-| `launchMatmulNN` | A(M,K) × B(K,N) | Conv2D 反向求 dA、Linear 反向求 dx |
-| `launchMatmulNT` | A(M,K) × B(N,K)ᵀ | 卷积前向、全连接前向 |
-| `launchMatmulTN` | A(K,M)ᵀ × B(K,N) | 反向求 dW |
+| `Conv2DOp` | `im2col` → 融合 GEMM（`C = A·Wᵀ + b`） | `dW = dPᵀ·A`、`db = ΣdP`、`dA = dP·W` → `col2im` |
+| `LinearOp` | `y = x·Wᵀ + b` | `dW = gᵀ·x`、`db = Σg`、`dx = g·W` |
+| `BatchNormOp` | 训练用 batch 统计量并在 `xhat` 里缓存，同时更新 running mean/var；推理用 running 值 | 标准 BN 反向，逐通道归约 |
+| `ReLUOp` | `max(x, 0)` | `grad * (cache > 0)` |
+| `MaxPool2DOp` | 记录每个窗口最大值的位置 | 按位置把梯度散射回去 |
+| `FlattenOperator` | `(N, C, H, W) → (N, C·H·W)` | 形状还原 |
+| `AddOp` | 逐元素相加（残差连接） | 梯度原样分给两个输入 |
 
-⚠ **三个都是覆盖写**（`gc[...] = value`），不是累加 —— 这与 CPU 版语义相反
-（那边是 `out += ...`，调用前要清零）。调用方按"输出会被覆盖"写。
+参数不是裸指针，而是 `OperatorParam`，把权重、梯度、一阶/二阶矩和**优化器类型**绑在一起：
 
-卷积走 im2col + GEMM：`launchIm2col` 把每个滑动窗口摊平成一行，于是卷积变成
-一次矩阵乘法；反向用 `launchCol2im` 把梯度散射回输入尺寸 —— 它是 im2col 的
-伴随算子，padding 区的贡献必须丢弃。
-
-**当前实现是朴素的**：GEMM 没有共享内存分块、没有寄存器复用，每个线程沿 K 串行
-累加。实测 GPU 利用率约 89%、显存带宽只有 27%、功耗 34 W —— 说明执行单元在
-等访存延迟而不是在算。**分块优化是下一步**（README 末尾有排序）。
-
----
-
-## 测试
-
-```powershell
-build\MatrixTest\Release\MatrixTest.exe
+```cpp
+enum class OptimizerConfig { ADAM, ADAMW };
+struct OperatorParam { Tensor *w, *g, *m, *v; OptimizerConfig type; };
 ```
 
-退出码 = 失败条数（全绿是 0），可以直接挂 CTest。
+卷积和全连接的权重标 `ADAMW`（做 weight decay），偏置标 `ADAM`；BN 的 γ/β 也是 `ADAM`，
+不参与衰减。`Optimizer::step()` 遍历所有算子的 `getParams()`，按 `type` 分派到 Adam 或 AdamW
+的 kernel。想给某个参数换策略，改对应算子里 `getParams()` 的那一行就行，不需要动优化器。
 
-分七组，按依赖从下往上：
+### 3. Graph：静态图
 
-| 文件 | 内容 |
+`GNode` 是图的节点，子类只存配置（卷积核大小、通道数等），不存张量：
+
+```cpp
+Conv2DOperatorNode(H, W, I, O, K, stride, padding);   // 构造时算好 OH/OW
+BatchNormGNode(C, momentum, eps);
+```
+
+边是双向的但强弱不对称：`nexts` 用 `QSharedPointer` 强引用（谁被连到就有存在感），
+`inputs` 用 `QWeakPointer`（防止环形引用泄漏）。图的入口是 `VariableNode`，出口是
+`addOutput` 注册的那几个端口。
+
+`GraphDataConfig` 汇总了一张图编译所需的一切：图本身、节点名到节点的映射、优化器名、
+损失配置、输入端口名列表。VM 只吃这个结构，不认识 `Model`。
+
+### 4. VM：把训练循环写成脚本
+
+这一层是整个项目里最折腾的部分。**算子只描述计算，训练循环不是用 C++ 写死的** —— 它是一段由
+`FlowBuilder` 拼出来、`declare()` 里补充细节的脚本，编译成字节码后由解释器执行。
+
+管线：
+
+```
+图 (Graph)                       declare() 里写的脚本
+    │ Parser                            │ 表达式 / if / while / observe
+    ▼                                   ▼
+    前向语句 + 反向语句（AstList）  ←── 拼接 ──→  一整段 AST
+                                                    │ Compiler
+                                                    ▼
+                                        栈式字节码 (QVector<Instruction>)
+                                                    │ Interpreter
+                                                    ▼
+                                        逐条执行：取指 → 操作值栈 → 写环境
+```
+
+**命名约定**（`utils/Utils.h` 的 `naming::`）是这套机制的黏合剂：
+
+| 名字 | 含义 |
 |---|---|
-| `GpuTestElementwise.h` | fill / add / sub / scaleMul / elementwiseMul，含原地版本与长度边界 |
-| `GpuTestMatmul.h` | GEMM 三变体多形状 + 覆盖写语义 |
-| `GpuTestReduce.h` | sumRows / sumCols / sumKernel |
-| `GpuTestConv.h` | im2col / col2im / 伴随检验 / convGemm / 逆重排 / maxpool |
-| `GpuTestSlice.h` | 按索引挑行：哨兵检出漏写、下标乱序/重复/取满 |
-| `GpuTestData.h` | 平移增强（极端位移、非方形、grid 覆盖）+ 随机填充 |
-| `GpuTestModel.h` | Linear / ReLU / logSoftmax / MSE / Adam 一步 |
+| `x` | 用户可见的变量 / 端口，合法标识符不能含 `!` 或 `@` |
+| `!batch` | 内部变量（`!` 前缀），VM 自己用的，用户看不见 |
+| `!y@loss` | `y` 的 loss 值（`@loss` 后缀） |
+| `!x@grad` | `x` 的梯度（`@grad` 后缀） |
+| `!y@real` | `y` 对应的标签（`@real` 后缀） |
 
-**参照实现全部在测试里重写，绝不复用被测内核。** 否则就是自证 ——
-内核错了参照也跟着错，全绿毫无意义。
+Parser 由端口反推整张图：从 `graph.outputs` 做 DFS 后序遍历（带环检测），为每个算子生成两条语句 ——
+`[out] = op([in], True)` 和 `[!in@grad] = op([!out@grad], False)`。反向语句整体倒序，
+loss 的反向排在最前。
 
-⚠ 用例的前提：`count <= M` 且 `idx[i] < M`。这条在底层只是一行 `assert`，
-而 Release 下 `assert` 是空的 —— 违反它不会报错，会越界读。
+**指令集**（`Compiler.h` 的 `enum class Code`）是栈式的，三十来条：
 
-### 两把尺子
+| 类别 | 指令 |
+|---|---|
+| 压栈 | `LOAD_INT` / `LOAD_FLOAT` / `LOAD_STRING` / `LOAD_BOOL` / `LOAD_LIST` / `LOAD_NONE` / `LOAD_NAME` / `LOAD_ATTR` / `LOAD_INDEX` |
+| 存值 | `STORE_VAR` / `STORE_ATTR` / `UNPACK`（元组赋值） |
+| 对象 | `CREATE_OP` / `CREATE_LOSS` / `CREATE_OPTIMIZER` |
+| 计算 | `FORWARD` / `BACKWARD` / `UPDATE` / `INITORACCUMULATE` / `TOUNDEFINE` / `OBSERVE` |
+| 控制流 | `JUMP` / `JUMP_IF_FALSE` / `MAKE_WHILE` / `WHILE_END` / `HALT` |
+| 运算 | `ADD` / `MUL` / `NE` / `LT` / `GT` / `AND` |
 
-定义在 `GpuTestCommon.h`：
+`INITORACCUMULATE` 是梯度能累加的关键：变量还不存在就赋值，已存在就 `+=`。所以一个算子的
+输出如果被两个下游用到，两份梯度会自动加起来，不需要显式的 `AddOp`。
 
-- `kExactTol = 1e-12` —— 给**纯搬运**用。im2col、col2im、按索引挑行、平移增强
-  只重排位置、不做算术，float 之间应当**逐位相等**。
-- `kFloatTol = 1e-3` —— 给**参与乘加**的路径用。
+`TOUNDEFINE` 是它的反面：算完一个 batch 把 `!x@grad` 从环境里删掉，下个 batch 的
+`INITORACCUMULATE` 才会走「赋值」分支而不是把上批的梯度又加一遍。
 
-依据：float 只有 24 位尾数（eps ≈ 1.19e-7），K 维累加后的绝对误差按
-`eps · sqrt(K) · |值|` 量级增长。实测（K 最大 120）最大误差 **7.6e-6**；
-而「索引 / 搬运 / 转置写错」会给出 O(1) 以上的差。两者隔着五个数量级，
-1e-3 落在中间。将来 K 放大到几千（im2col 卷积的 12544），误差也只涨到 1e-4
-量级，仍然不会误报。
+**模板与插入点**。`makeTrainTemplate()` / `makePridictTemplate()` 只是两个现成的骨架，
+用不用随你：它们把「`for` epoch → `while` batch」这个常见形状固定下来，并在七个位置留出钩子：
 
----
-
-## 实测
-
-Release，30 轮，Adam，带 ±3 平移增强：
-
-| 数据集 | test acc | 说明 |
+| 插入点 | 相对位置 | 典型用途 |
 |---|---|---|
-| MNIST | **0.9902** | 不带增强时 0.9873；增强把 train/valid 的差距从 1.2% 压到 0.2% |
-| Fashion-MNIST | **0.9286** | 同架构，未调参 |
+| `init` | 整个训练开始前 | 初始化 epoch、patience、max_acc |
+| `before_body` | 每个 epoch 开头 | 清零累计的 loss 计数 |
+| `before_phase1` | 每个 batch 最前 | 极少用 |
+| `after_phase1` | 取完数据、前向之前 | 数据增广（就地改 `batch["x"]`） |
+| `before_phase2` | 反向之后、更新之前 | 累计 loss |
+| `after_phase2` | 每个 batch 最后 | 极少用 |
+| `after_body` | 每个 epoch 结束 | 打印、更新学习率、early stopping |
 
-- 显存稳定 **393 MiB**
-- 一轮约 3 秒（含每轮末尾两次评估）
-- 固定种子 42，同样的代码跑两次结果逐位相同
+一个 batch 展开后大致是这样：
+
+```
+  clearAllGrads()           TOUNDEFINE 掉所有 !<name>@grad
+  updateAllDataset()        x = !batch["x"]; y = !batch["y"]
+  [after_phase1]            数据增广
+  forward:                  !block1 = conv(x, True) ... !y = fc(!flatten, True)
+  loss:                     !y@loss = CrossEntropy(!y, !y@real, True)
+  backward:                 !y@grad = loss(!y@loss, !y@real, False)
+                            !x@grad = conv([!out@grad], False) ...
+  [before_phase2]           累计 loss
+  optimizer.step()          逐参数更新
+  !batch = !dataset.next_batch
+```
+
+**模板只是示例，不是必须走的路径。** `declare()` 里真正必须做的事只有一件：把 AST 塞进
+`builder`（`addStage`），`integrate()` 时会把它们和 `parseAllDefines()` 的结果拼成一个 block。
+所以循环怎么长，完全由你决定 —— 用 `ast::makeWhile` / `makeAssign` 自己拼，循环体里调
+`builder.makeForward()` / `makeBackward()` / `makeUpdate()` / `updateAllDataset()` /
+`clearAllGrads()` 这些公开原语，就是一个手写的训练循环：
+
+```cpp
+void declare(FlowBuilder& builder) override
+{
+    // 示意：一个最小训练循环，没有任何模板
+    QVector<ast::APointer> body;
+    for (auto& p : builder.clearAllGrads())    body.append(p);
+    for (auto& p : builder.updateAllDataset()) body.append(p);
+    body.append(builder.makeForward());
+    body.append(builder.makeBackward());
+    body.append(builder.makeUpdate());
+    body.append(FlowBuilder::makeNextTrainBatch());
+
+    builder.addStage(ast::makeBlock({
+        FlowBuilder::makeNextTrainBatch(),
+        ast::makeWhile(ast::makeBinary(BinaryOp::NE, ast::makeBatchDictVar(), ast::makeNone()),
+                       ast::makeBlock(std::move(body))),
+    }));
+}
+```
+
+也可以把 `FlowBuilder.cpp` 里那两个模板抄出来改，或者自己造一套模板（`makeTemplateBlock`
+就是给你干这个的）。代价只有钩子：七个插入点是在模板里 `makeInsertPoint` 出来的，
+手写循环就没有这些点，语句直接写在循环体里即可。
+
+### 5. Model 与 FlowBuilder：把上面串起来
+
+用户写一个 `Model` 子类，实现两个纯虚函数：
+
+```cpp
+class CifarVGGModel : public Model {
+    void forward() override;                 // 用 addConv2D/addBatchNorm/... 描述网络
+    void declare(FlowBuilder& builder) override;  // 写训练脚本
+};
+```
+
+`Model::run()` 做的事，顺序固定：
+
+1. `buildGraph()` —— 调一次 `forward()`，把 `add*` 建的节点连起来
+2. `validCheck()` —— 端口名不能重复、不能缺；test 集的键必须和 train 集一致
+3. `fillDefaultLossWithCheck()` —— 没指定 loss 就按端口补默认值
+4. 组 `GraphDataConfig`，构造 `FlowBuilder`
+5. 调子类的 `declare(builder)`，收集所有 stage 与钩子，`integrate()` 成一段 AST
+6. `core.setData(...) → setAst(...) → setObserver(...) → compile() → run()`
+
+验证集的切法值得记一下：`DatasetObject` 构造时用固定种子 `42` 打乱索引表，验证集取
+**打乱后的前 `N × ratio` 个**（默认 20%），训练从其后开始。所以验证集不会和训练集重叠，
+且每次运行的划分完全一样。训练时最后一个不满 `batchsize` 的 batch 会被丢掉（`drop_last`）。
 
 ---
 
-## 已知问题
+## 走一遍：CIFAR-10 上的 ResNet-20
 
-按"会不会真咬人"排，前四条来自一次完整的代码审查。
+`MachineLearning/src/main.cpp` 是完整例子，约 430 行。
 
-1. **`Model.h` 的校验全是 `assert`，而 Release 已定义 `NDEBUG`** —— 全部被编译掉。
-   `optimizerFromQString` / `lossFromQString` 认错时返回 `nullptr`，随后
-   `op->addLayer(...)` 空指针解引用崩；未知 layer type 会把 `nullptr` 压进
-   layers，前向时崩。**未修。**
+**网络**（`forward()`）：stem 是 `3×3` 卷积（3→16）+ BN + ReLU；然后三个 stage，每个 stage
+三个 basic block（16 / 32 / 64 通道，块内两卷积 + BN + 残差），stage 2/3 的第一个块用
+`stride = 2` 下采样，shortcut 走 `1×1` 卷积 + BN；最后 `8×8` 全局 maxpool + flatten + 全连接（64→10）。
 
-2. **`Model.h` 里 `params[..].toInt()` 对缺键返回 0 且无兜底** —— 漏写 `stride`
-   导致整数除零，漏写 `outputdim` 会构造 0 维 `Matrix`（`data = nullptr`）而
-   kernel 静默不写。一个 typo 不报错。**未修。**
-   最小成本的方向：在 `linear` / `conv2d` / `maxpool2d` 三个工厂函数里各加一行
-   "维度不为 0" 检查 —— 那能覆盖全部维度参数，比逐字段校验省事。
+```cpp
+addConv2D("conv1", 32, 32, 3, 16, 3, 1, 1);
+addBatchNorm("bn1", 16, 0.1f, 1e-5f);
+addReLU("relu1");
+// ... 九个 basic block ...
+addMaxPool2D("pool", 8, 8, 64, 8, 8, 0);
+addFlatten("flatten");
+addLinear("fc", 64, 10);
+```
 
-3. **`DataReader` 读文件失败只 `qDebug` 后返回空 `Matrix()`** —— 没有异常、没有
-   错误位。配合 `launchOneHotAndCompare` 里未初始化的 `retVector`，会打出**假的
-   准确率数字**（读的是未初始化内存，不保证一定是 100%，但一定没有意义）。
-   换数据集时路径写错就会重现。**未修。**
+**训练脚本**（`declare()`；这里是拿内置模板组织的，换成手写循环也一样跑）：epochs 100、patience 3；每个 epoch 用 `makePridictTemplate()`
+在训练集里切出的那 20% 验证集上跑一遍 acc（走 `next_valid_batch`），比历史最好差就
+`noImprove++`，连续 3 次没进步把学习率减半；`after_phase1` 里做增广（随机平移 ±3、
+0.5 概率水平翻转、cutout 16×16）；训练结束后切到推理模式，在测试集上跑一遍拿 final acc。
 
-4. **`TypeDefine.h::sliceRowsByIndex` 里越界索引的检查被注释掉了** —— 调用方给错
-   索引就是无防线的非法访存，Debug 下也不报。校验应该放在**上传索引表之前、
-   在 host 侧对 `train_idx` 做**，而不是在设备指针上逐个读。**未修。**
+**数据流**：
 
-5. **`main.cpp` 的 "train acc" 口径** —— 取的是 `images`/`labels` 的**文件顺序前
-   55000 行**，而实际训练用的是 shuffle 后的 `train_idx`。两者不是同一集合：
-   约 4583 个验证样本被算进了"训练准确率"，同时漏掉等量的训练样本。不影响梯度，
-   但该指标偏乐观。**未修**（当作趋势看即可）。
-
-6. **`Conv2D` / `MaxPool2D` 的 `reshape` 只比 `rows()`**，不比 cols 与通道数
-   （ReLU / Linear / 两个 loss 都同时比了）。当前固定拓扑够用，换网络结构时可能
-   漏重建缓冲。**未修。**
-
-7. **训练循环全程不检查 CUDA 错误码** —— 这是上面几条"静默"能得逞的共同根因。
-   另外异常路径上 `main.cpp` 的两处 `cudaFree` 走不到。**未修。**
-
-8. **`main.cpp:135` 传给 `launchOneHotAndCompare` 的是 `cur` 而非 `result.rows()`**;
-   `sliceRowsByIndex` 在 `n > rows()` 时静默截断成 `min(n, rows())` —— 尺寸一旦
-   不一致就按 `cur` 越界读结果。**未修。**
-
-9. **`MatrixTest/include/` 下五个 CPU 版测试文件已摘出编译** —— `MatmulTest.h`、
-   `Im2ColTest.h`、`Col2ImTest.h`、`Dispatchers.h`、`TestCommon.h`。它们的参照
-   实现全走 `Matrix::operator()`，在 GPU 矩阵上会段错误。**留作历史参考。**
-
-10. **`Matrix::fill(const Matrix&)` 是空壳** —— 函数体只剩三个 `assert`，且其中
-    一句注释文案与条件相反。`NDEBUG` 下整个函数是空操作，调用方会以为已完成填充。
-    **未修。**
+```
+CIFAR-10-100/*.bin
+   │ DataReader_CIFAR（每样本 1 字节标签 + 3072 字节像素，归一化到 [0,1]）
+   ▼
+Tensor(50000, 3072) + Tensor(50000, 10)     一次性全量上传显存
+   │ bindInput("x", trainData) ...
+   ▼
+DatasetObject：固定种子打乱索引，按 batch 切片（sliceRowsByIndex）
+   ▼
+!batch = { "x": Tensor(64, 3072), "y": Tensor(64, 10) }
+   ▼
+图前向 → 交叉熵 → 反向 → 逐参数更新
+```
 
 ---
 
-## 下一步
+## 关键机制
 
-按收益排序：
+**梯度累加与清零。** 反向传播不返回梯度，而是把梯度写进 `!<name>@grad`。同一个张量被多处
+使用时，`INITORACCUMULATE` 自然完成求和；每个 batch 开始前 `clearAllGrads()` 用
+`TOUNDEFINE` 把这些变量从环境里删掉。
 
-1. **GEMM 的共享内存分块** —— 直接打那 89% 利用率 / 27% 带宽的错配。这是当前
-   最大的性能空间（kernel 是朴素的，每个线程沿 K 串行读全局内存）。
-2. **补分段计时** —— GPU 上 kernel 是异步的，每个计时点后要 `cudaDeviceSynchronize()`。
-   README 里那张表已经作废，需要一个能反映真实分布的版本。
-3. **修掉上面【已知问题】的 1~4 条** —— 都是"静默出错"那一族，各几行。
-4. **显存池** —— `MatrixData` 的每次构造都 `cudaMalloc`、析构都 `cudaFree`。
-   训练稳态下每批仍有约 10 次 malloc/free（`batch_X`、`batch_T`、增强输出、
-   每 chunk 的索引表、几个标量缓冲）。10.54 ms/批的 CPU 版本里，单次 matmul 的
-   固定开销约 0.2 ms 全部来自三次 `cudaMalloc` + 三次 `cudaFree`。
-5. **去掉逐层同步**：现在每次 `cudaMemcpy` D2H（如取 loss 标量）都会排空流水线。
+**参数分组优化。** 权重用 AdamW（解耦 weight decay，`wd = 5e-2`），偏置和 BN 的 γ/β
+用 Adam。分派单位是参数而不是层，所以同一层里可以有多种策略。
+
+**Label smoothing。** 交叉熵不再直接吃 one-hot，而是先算
+`q = (1 - ε) · y + ε / N`（`ε = 0.1`），loss 为 `-Σ q·log softmax`，梯度为 `softmax - q`。
+这会让 loss 的下限从 0 变成 `H(q)`（10 类、ε=0.1 时约 0.5003），所以**新旧实验的 loss
+数值不能直接比**，acc 不受影响。
+
+**split-K 矩阵乘。** 卷积反向的 `dW = dPᵀ·A` 形状是 `(O, IKK)`，而 `M = N·OH·OW` 很大、
+`K` 也很大时朴素实现只有很少的 block，GPU 喂不饱。`Tensor::matmul` 在 `K > 4·M && K > 4·N`
+时切到 `matmulTNSplitKKernel`：把 `K` 按 `gridIdx.z` 切成 32 段，各自算部分和，用 `atomicAdd`
+累加。代价是结果不再逐位可复现（浮点加法顺序不确定）。
+
+**数据增广。** 三个 kernel 都是就地改：`shiftImg` 用 `fillUniform` 生成随机偏移量，
+`flipHorizontally` 接收一个 bool 数组（host 端用 `mt19937(42)` 生成），`cutout` 随机挖一个
+16×16 的洞。都在 `after_phase1` 钩子里、前向之前执行。
+
+---
+
+## 扩展指南
+
+**加一个算子**：在 `Operators/Operator.h` 加一个 `Operator` 子类，实现 `forward` / `backward` /
+`getParams`；在 `Graph/GNode.h` 加对应的 `GNode` 子类和 `GNodeType`；在 `Model` 里加一个
+`addXxx`；在 `VM/Parser.cpp` 的 `parseAllDefines` 里把它映射成字符串；在
+`VM/MObject.cpp` 的 `OperatorObject` 构造函数里按这个名字 new 出来。想让它能进 `declare()`
+的脚本，通常这就够了。
+
+**加一个损失函数**：继承 `LossFunction`，实现 `forward`（返回值）和 `backward`（返回梯度）；
+在 `MObject.cpp` 的 `LossFunctionObject` 里按名字注册。`parseLoss` 里默认名是 `CrossEntropy`，
+换默认损失用 `setLossFunction`。
+
+**加一个数据集**：仿 `DataReader_CIFAR` 写一个类，产出 `Tensor(N, features)` 和
+`Tensor(N, classes)` 两个张量，然后在 `main()` 里 `bindInput` / `bindOutputTarget`。
+数据全量上传显存，样本数受显存限制。
+
+**换一套训练循环**：不用内置模板，`declare()` 里 `builder.addStage(...)` 塞自己的 AST 就行；
+也可以把 `FlowBuilder::makeTrainTemplate()` 抄出去改，或者拿 `makeTemplateBlock` 造一套新模板。
+循环里的前向/反向/更新/取批这些原语都是公开的，照抄 `FlowBuilder.cpp` 里模板的拼法即可。
+
+**加一个 kernel**：`.cu` 里写 `__global__` + `extern "C" launch*`，`cuda_bridge.h` 加声明，
+`Tensor.cpp` 里加方法（别忘了形状/连续性检查）。
+
+---
+
+## 测试组
+
+`TensorTest` 有 15 组，覆盖从张量语义到算子反向：
+
+| 组 | 内容 |
+|---|---|
+| T1 | 构造与元信息（rank / shape / stride / offset） |
+| T2 | 拷贝语义与 COW |
+| T3 | gather kernel（按视图收拢） |
+| T4 | 加法族与广播分派 |
+| T5 | clone |
+| T6 | 视图：transpose / contiguous |
+| T7 | 构造、填充、逐元素运算 |
+| T8 | 矩阵乘 NN / NT / TN / TT |
+| T9 | 归约 sumRows / sumCols / sum |
+| T10 | im2col / col2im 的形状变形 |
+| T11 | sliceRowsByIndex |
+| T12 | BatchNorm 的 kernel（含 running 统计量） |
+| T13 | BatchNormOp 前反向 + 训练→推理切换 |
+| T14 | TN 矩阵乘吞吐基准（naive / 分块 / split-K） |
+| T15 | label smoothing 的 kernel 数值与 CE 下限 |
+
+两条约定：
+
+- 每组的开关是编译期宏（`TT_ENABLE_*_TEST`），默认全开；只想要一部分可以 `-D` 关掉。
+- T14 是吞吐基准，**必须在 GPU 空闲时跑**，否则数字没有意义；只想验对拍设
+  `TT14_CORRECT_ONLY=1` 跳过计时。
+
+---
+
+## 已知限制
+
+- **优化器只有 Adam 系**。`OptimizerObject` 只认 `"Adam"`，`SGD` 的类还在但没接进 VM。
+- **`<=` 实际是 `<`**。`BinaryOp::LE` 被编译成 `Code::LT`，所以写 `<=` 不会报错，只是少了
+  等号；而 `BinaryOp::LT` 本身在 `Compiler::compileExpression` 里没有对应 case，真构造出
+  `LT` 节点会抛 `"unknown binary operator"`（`Expr` 也没有重载 `<`，正常写不出来）。
+- **`Environment::getObject` 靠 `assert` 兜底**。Release 下 `NDEBUG` 会把它变成空指针，
+  变量名打错不是报错而是段错误。Debug 构建下没有这个问题。
+- **Adam 与 AdamW 的 epsilon 语义不一致**：Adam 是 `rsqrt(v + ε)`（在根号内），AdamW 是
+  `1 / (sqrt(v) + ε)`（在根号外）。数值差别很小，但两套写法并存。
+- **AdamW 的 weight decay 硬编码成 `5e-2`**，改它要改 `Optimizer.cpp`。
+- **split-K 的 `atomicAdd` 破坏逐位可复现**。同一实验跑两次，末位可能不同。
+- **没有 checkpoint**。训练完参数就没了，只能重跑；也没有「从断点继续」的路径。
+- **没有 cuBLAS 对照基准**。想看自己手写的 GEMM 差多少，得另外搭。
+- **`Matrix` / `MatrixTest` / `Layers` 是历史遗留**，不再编译，但还在树里。
+
+---
+
+## 排错
+
+**找不到数据集**：报 `cannot open .../CIFAR-10-100/data_batch_1.bin`。检查目录名和文件名
+（`data_batch_1.bin`，下划线），以及 `PROJECT_ROOT_DIR` —— 它是编译期写进去的，移动仓库
+之后要重新 configure。
+
+**显存不够**：全量数据常驻显存（CIFAR-10 训练集约 600 MB），加上激活值，ResNet-20、
+batch 64 大约 2.5 GB。减 batch 或换更小的网络。
+
+**训练 loss 不降**：先确认 `!isTrain` 和 BN 的 running 统计量；再确认反向梯度非零
+（`MODEL_DEBUG` 改成 1 会打印 AST 与反汇编，但不会打印张量内容）。
+
+**Debug 构建很慢**：`Tensor.cu` 1500 行，Debug 下每个 kernel 都是真函数调用。跑实验用 Release。

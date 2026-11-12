@@ -3,6 +3,15 @@
 #include <qvector.h>
 #include "Tensor.h"
 
+enum class OptimizerConfig {
+	ADAM, ADAMW
+};
+
+struct OperatorParam {
+	Tensor* w, *g, *m, *v;
+	OptimizerConfig type;
+};
+
 class Operator
 {
 public:
@@ -12,7 +21,7 @@ public:
 public:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) = 0;
 	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) = 0;
-	virtual QVector<QVector<Tensor*>> getParams() = 0;
+	virtual QVector<OperatorParam> getParams() = 0;
 
 	virtual ~Operator() = default;
 };
@@ -37,8 +46,11 @@ public:
 		vb = Tensor::zero(1, data.O);
 	}
 public:
-	QVector<QVector<Tensor*>> getParams() {
-		return QVector<QVector<Tensor*>>{ { &W, &dW, &mW, &vW }, { &b, &db, &mb, &vb } };
+	virtual QVector<OperatorParam> getParams() override {
+		return QVector<OperatorParam>{
+			OperatorParam{ &W, &dW, &mW, &vW, OptimizerConfig::ADAMW },
+			OperatorParam{ &b, &db, &mb, &vb, OptimizerConfig::ADAM }
+		};
 	}
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
@@ -98,8 +110,11 @@ public:
 		vb = Tensor::zero(1, data.O);
 	}
 public:
-	QVector<QVector<Tensor*>> getParams() override {
-		return QVector<QVector<Tensor*>>{ { &W, &dW, &mW, &vW }, { &b, &db, &mb, &vb } };
+	virtual QVector<OperatorParam> getParams() override {
+		return QVector<OperatorParam>{
+			OperatorParam{ &W, &dW, &mW, &vW, OptimizerConfig::ADAMW },
+				OperatorParam{ &b, &db, &mb, &vb, OptimizerConfig::ADAM }
+		};
 	}
 
 private:
@@ -146,8 +161,11 @@ public:
 		sigma.fill(1);
 	}
 	virtual ~BatchNormOp() {}
-	virtual QVector<QVector<Tensor*>> getParams() override {
-		return QVector<QVector<Tensor*>>{ { &gamma, & dW, & mW, & vW }, { &beta, &db, &mb, &vb } };
+	virtual QVector<OperatorParam> getParams() override {
+		return QVector<OperatorParam>{
+			OperatorParam{ &gamma, &dW, &mW, &vW, OptimizerConfig::ADAM },
+			OperatorParam{ &beta, &db, &mb, &vb, OptimizerConfig::ADAM }
+		};
 	}
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
@@ -236,7 +254,7 @@ class ReLUOp : public Operator
 {
 public:
 	ReLUOp() {}
-	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
+	virtual QVector<OperatorParam> getParams() override { return {}; }
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
@@ -263,7 +281,7 @@ public:
 	virtual ~MaxPool2DOp() override {
 		if (maxIndex) cudaFreeAsync_throw(maxIndex);
 	}
-	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
+	virtual QVector<OperatorParam> getParams() override { return {}; }
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
@@ -301,12 +319,18 @@ private:
 	size_t N_ = 0;
 };
 
+class AvgPool2D : public Operator
+{
+public:
+
+};
+
 class FlattenOperator : public Operator
 {
 public:
 	FlattenOperator() {}
 	virtual ~FlattenOperator() {}
-	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
+	virtual QVector<OperatorParam> getParams() override { return {}; }
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
@@ -338,7 +362,7 @@ class AddOp : public Operator
 public:
 	AddOp() {}
 	virtual ~AddOp() {}
-	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
+	virtual QVector<OperatorParam> getParams() override { return {}; }
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 2);

@@ -48,20 +48,20 @@ OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData)
 	}
 }
 
-pointer OperatorObject::getParams() {
-	auto lists = op->getParams();
-	QVector<pointer> outerlist;
-	for (const auto& list : lists) {
-		assert(list.size() == 4);
-		QVector<pointer> innerlist;
-		for (size_t i = 0; i < list.size(); i++) {
-			innerlist.push_back(makeShared<TensorObject>(*list[i]));
-		}
-		auto l = makeShared<ListObject>(std::move(innerlist));
-		outerlist.push_back(l);
-	}
-	return makeShared<ListObject>(std::move(outerlist));
-}
+//pointer OperatorObject::getParams() {
+//	auto lists = op->getParams();
+//	QVector<pointer> outerlist;
+//	for (const auto& list : lists) {
+//		assert(list.size() == 4);
+//		QVector<pointer> innerlist;
+//		for (size_t i = 0; i < list.size(); i++) {
+//			innerlist.push_back(makeShared<TensorObject>(*list[i]));
+//		}
+//		auto l = makeShared<ListObject>(std::move(innerlist));
+//		outerlist.push_back(l);
+//	}
+//	return makeShared<ListObject>(std::move(outerlist));
+//}
 
 pointer OperatorObject::__forward__(const pointer& list)
 {

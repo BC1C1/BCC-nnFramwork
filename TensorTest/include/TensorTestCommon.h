@@ -124,6 +124,24 @@ constexpr double kExactTol = 1e-12;
 #define TT_ENABLE_BNOP_TEST 1
 #endif
 
+// T14 是吞吐基准而不是正确性测试。默认开；只想验对拍可以设环境变量
+// TT14_CORRECT_ONLY=1，跳过计时部分。
+#ifndef TT_ENABLE_MATMULBENCH_TEST
+#define TT_ENABLE_MATMULBENCH_TEST 1
+#endif
+
+// T15 验 label smoothing：kernel 数值 + 平滑目标进 CE 之后的数值
+// （预测等于平滑目标时 CE 达到下限 H(q)，过度自信反而变差）。
+#ifndef TT_ENABLE_LABELSMOOTH_TEST
+#define TT_ENABLE_LABELSMOOTH_TEST 1
+#endif
+
+// T16 验平均池化原型：通用/全局两条前向、重叠窗口的原子反向、以及 8×8×64
+// 头上的吞吐对比。原型 kernel 只活在 TensorTest 里，还没进 Tensor 库。
+#ifndef TT_ENABLE_AVGPOOL_TEST
+#define TT_ENABLE_AVGPOOL_TEST 1
+#endif
+
 inline bool exact(double a, double b) { return std::fabs(a - b) < kExactTol; }
 
 // ---------------------------------------------------------------------------

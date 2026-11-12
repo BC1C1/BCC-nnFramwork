@@ -375,6 +375,102 @@ extern "C" void launchMatmulTN(float* ga, float* gb, float* gc, size_t M, size_t
 	matmulTNKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, K);
 }
 
+template<int BM, int BN, int BK>
+__global__ void matmulTNSplitKKernel(const float* __restrict__ ga,
+	const float* __restrict__ gb,
+	float* __restrict__ gc,
+	int M, int N, int K, int splits)
+{
+	const int n0 = blockIdx.x * BN;
+	const int m0 = blockIdx.y * BM;
+
+	// 把 K 均匀切成 splits 段；最后一段吃掉余数
+	const int kBegin = (int)((long long)K * blockIdx.z / splits);
+	const int kEnd = (int)((long long)K * (blockIdx.z + 1) / splits);
+	if (kBegin >= kEnd) return;
+
+	extern __shared__ float smem[];
+	float* tileA = smem;                    // BK * BM
+	float* tileB = smem + BK * BM;          // BK * (BN + 1)，+1 破 bank conflict
+
+	const int tid = threadIdx.y * blockDim.x + threadIdx.x;
+	const int nthreads = blockDim.x * blockDim.y;
+
+	float acc[4][4] = {};
+
+	for (int kk = kBegin; kk < kEnd; kk += BK) {
+		for (int idx = tid; idx < BK * BM; idx += nthreads) {
+			const int r = idx / BM;
+			const int c = idx - r * BM;
+			const int k = kk + r;
+			const int m = m0 + c;
+			tileA[idx] = (k < kEnd && m < M) ? ga[(long long)k * M + m] : 0.0f;
+		}
+		for (int idx = tid; idx < BK * BN; idx += nthreads) {
+			const int r = idx / BN;
+			const int c = idx - r * BN;
+			const int k = kk + r;
+			const int n = n0 + c;
+			tileB[r * (BN + 1) + c] = (k < kEnd && n < N) ? gb[(long long)k * N + n] : 0.0f;
+		}
+		__syncthreads();
+
+		constexpr int RK = BK / 4;
+		for (int rk = 0; rk < RK; ++rk) {
+			float ra[4][4], rb[4][4];
+			for (int t = 0; t < 4; ++t) {
+				for (int i = 0; i < 4; ++i)
+					ra[t][i] = tileA[(rk * 4 + t) * BM + threadIdx.y * 4 + i];
+				for (int j = 0; j < 4; ++j)
+					rb[t][j] = tileB[(rk * 4 + t) * (BN + 1) + threadIdx.x * 4 + j];
+			}
+			for (int t = 0; t < 4; ++t)
+				for (int i = 0; i < 4; ++i)
+					for (int j = 0; j < 4; ++j)
+						acc[i][j] += ra[t][i] * rb[t][j];
+		}
+		__syncthreads();
+	}
+
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j) {
+			const int m = m0 + threadIdx.y * 4 + i;
+			const int n = n0 + threadIdx.x * 4 + j;
+			if (m < M && n < N)
+				atomicAdd(&gc[(long long)m * N + n], acc[i][j]);
+		}
+}
+
+extern "C" void launchMatmulTNSplitK(const float* ga, const float* gb, float* gc,
+	int M, int N, int K, int splits)
+{
+	constexpr int BN = 64, BK = 32;
+	auto stream = getStream();
+
+	const int blocksXY = ((N + BN - 1) / BN) * 1;
+	int S = std::max(1, (48 + blocksXY - 1) / blocksXY);
+	S = std::min(S, splits);
+	S = std::min(S, std::max(1, K / BK));
+
+	cudaMemsetAsync(gc, 0, (size_t)M * (size_t)N * sizeof(float), stream);
+
+	if (M <= 16) {
+		dim3 th(BN / 4, 16 / 4), blk((N + BN - 1) / BN, 1, S);
+		const size_t shm = (size_t)(BK * 16 + BK * (BN + 1)) * sizeof(float);
+		matmulTNSplitKKernel<16, 64, 32> << <blk, th, shm, stream >> > (ga, gb, gc, M, N, K, S);
+	}
+	else if (M <= 32) {
+		dim3 th(BN / 4, 32 / 4), blk((N + BN - 1) / BN, 1, S);
+		const size_t shm = (size_t)(BK * 32 + BK * (BN + 1)) * sizeof(float);
+		matmulTNSplitKKernel<32, 64, 32> << <blk, th, shm, stream >> > (ga, gb, gc, M, N, K, S);
+	}
+	else {
+		dim3 th(BN / 4, 64 / 4), blk((N + BN - 1) / BN, (M + 63) / 64, S);
+		const size_t shm = (size_t)(BK * 64 + BK * (BN + 1)) * sizeof(float);
+		matmulTNSplitKKernel<64, 64, 32> << <blk, th, shm, stream >> > (ga, gb, gc, M, N, K, S);
+	}
+}
+
 // better matmul_tn kernel
 // BM/BN/BK 是编译期常量且必须是 2 的幂：除模全部退化成移位
 namespace {
@@ -388,15 +484,15 @@ __global__ void matmulTNBetterKernel(float* __restrict__ ga, float* __restrict__
 	constexpr int regA_size = reg_K * reg_row;
 	constexpr int regB_size = reg_K * reg_col;
 	constexpr int ret_size = reg_row * reg_col;
-	constexpr size_t BN_PAD = BN + 1;          // B tile 每行多一个 float，消跨行 bank conflict
+	constexpr size_t BN_PAD = BN + 1;
 	constexpr int LOG2_BM = log2floor(BM);
 	constexpr int LOG2_BN = log2floor(BN);
 	constexpr size_t MASK_BM = BM - 1;
 	constexpr size_t MASK_BN = BN - 1;
 
 	extern __shared__ float smem[];
-	float* blockA = smem;                      // [BK][BM] 列主序
-	float* blockB = smem + BK * BM;            // [BK][BN_PAD]
+	float* blockA = smem;
+	float* blockB = smem + BK * BM;
 
 	float regA[regA_size], regB[regB_size];
 	float ret[ret_size] = { 0.0f };
@@ -406,13 +502,11 @@ __global__ void matmulTNBetterKernel(float* __restrict__ ga, float* __restrict__
 	const size_t TK = (K + BK - 1) / BK;
 
 	for (size_t tk = 0; tk < TK; tk++) {
-		// A：全局读连续 BM 个 float
 		for (unsigned idx = tid; idx < BK * BM; idx += nthreads) {
 			const size_t k = (idx >> LOG2_BM) + BK * tk;
 			const size_t m = (idx & MASK_BM) + blockIdx.y * BM;
 			blockA[idx] = (k < K && m < M) ? ga[k * M + m] : 0.0f;
 		}
-		// B：写进带 padding 的 tile
 		for (unsigned idx = tid; idx < BK * BN; idx += nthreads) {
 			const size_t r = idx >> LOG2_BN;
 			const size_t c = idx & MASK_BN;
@@ -1230,6 +1324,43 @@ extern "C" void launchConv2DBackwardReshape(float* grad, float* dP,
 	conv2DBackwardReshapeKernel << <blocks, threads, 0, getStream() >> > (grad, dP, N, O, OH, OW);
 }
 
+__global__ void avgPool2DForwardKernel(float* __restrict__ x, float* __restrict__ out,
+	size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride, size_t OH, size_t OW, float one_over_k_2) {
+	// x is (N, (C, H, W)) 
+	unsigned int n = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int c = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (n >= N || c >= C || i >= OH * OW) return;
+	size_t oh = i / OW;
+	size_t ow = i % OW;
+	size_t headh = oh * stride;
+	size_t headw = ow * stride;
+	float mvalue = 0;
+	for (size_t h = 0; h < ksize; h++) {
+		for (size_t w = 0; w < ksize; w++) {
+			size_t curh = headh + h;
+			size_t curw = headw + w;
+			size_t idx = curw + curh * W + c * H * W + n * H * W * C;
+			mvalue += x[idx];
+		}
+	}
+	out[ow + oh * OW + c * OH * OW + n * OH * OW * C] = mvalue * one_over_k_2;
+}
+
+extern "C" void launchAvgPool2DForward(float* x, float* out, size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride) {
+	auto threads = dim3{ 32, 2, 4 };
+	size_t OH = (H - ksize) / stride + 1;
+	size_t OW = (W - ksize) / stride + 1;
+	unsigned int dx = static_cast<unsigned int>((threads.x + OH * OW - 1) / threads.x);
+	unsigned int dy = static_cast<unsigned int>((threads.y + C - 1) / threads.y);
+	unsigned int dz = static_cast<unsigned int>((threads.z + N - 1) / threads.z);
+	dim3 blocks = { dx, dy, dz };
+	avgPool2DForwardKernel << <blocks, threads, 0, getStream() >> > 
+		(x, out, N, C, H, W, ksize, stride, OH, OW, 1.0f / (ksize * ksize));
+}
+
 // maxpool2D forward kernel
 __global__ void maxPool2DForwardKernel(float* __restrict__ x, float* __restrict__ out,
 	size_t N, size_t C, size_t H, size_t W,
@@ -1371,6 +1502,20 @@ extern "C" void launchLogSoftmax(float* input, float* cache, float* out, size_t 
 	logSoftmaxKernel << <blocks, threads, 0, getStream() >> > (input, cache, out, M, N);
 }
 
+__global__ void labelSmoothingKernel(const float* y, float* q, 
+	size_t n, float eps_over_N, float one_minus_eps)
+{
+	size_t i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= n) return;
+	q[i] = one_minus_eps * y[i] + eps_over_N;
+}
+
+extern "C" void launchLabelSmoothingKernel(const float* y, float* q, size_t n, float eps, size_t N) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + n - 1) / threads;
+	labelSmoothingKernel << <blocks, threads, 0, getStream() >> > (y, q, n, eps / N, 1 - eps);
+}
+
 // General update logic with momentum
 __global__ void generalUpdateLogicWithMomentum(float* __restrict__ value,
 	float* __restrict__ grad, float* __restrict__ velocity,
@@ -1398,7 +1543,7 @@ __global__ void adamUpdateKernel(float* w, float* g, float* m, float* v,
 	v[i] = b2 * v[i] + (1 - b2) * g[i] * g[i];
 	auto m_hat = m[i] * inv_bc1;
 	auto v_hat = v[i] * inv_bc2;
-	w[i] -= lr * m_hat / (sqrtf(v_hat) + y);
+	w[i] -= lr * m_hat * rsqrtf(v_hat + y);
 }
 
 extern "C" void launchAdamUpdateKernel(float* w, float* g, float* m, float* v, size_t n,
@@ -1406,6 +1551,26 @@ extern "C" void launchAdamUpdateKernel(float* w, float* g, float* m, float* v, s
 	unsigned int threads = 256;
 	unsigned int blocks = (n + threads - 1) / threads;
 	adamUpdateKernel << <blocks, threads, 0, getStream() >> > (w, g, m, v, n, lr, b1, b2, y, t, inv_bc1, inv_bc2);
+}
+
+// AdamW update kernel
+__global__ void adamWUpdateKernel(float* w, float* g, float* m, float* v,
+	size_t n, float lr, float b1, float b2, float y, int t, float inv_bc1, float inv_bc2, float wd) {
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= n) return;
+	// 每个参数
+	m[i] = b1 * m[i] + (1 - b1) * g[i];
+	v[i] = b2 * v[i] + (1 - b2) * g[i] * g[i];
+	auto m_hat = m[i] * inv_bc1;
+	auto v_hat = v[i] * inv_bc2;
+	w[i] = w[i] * (1 - lr * wd) - lr * m_hat / (sqrtf(v_hat) + y);
+}
+
+extern "C" void launchAdamWUpdateKernel(float* w, float* g, float* m, float* v, size_t n,
+	float lr, float b1, float b2, float y, int t, float inv_bc1, float inv_bc2, float wd) {
+	unsigned int threads = 256;
+	unsigned int blocks = (n + threads - 1) / threads;
+	adamWUpdateKernel << <blocks, threads, 0, getStream() >> > (w, g, m, v, n, lr, b1, b2, y, t, inv_bc1, inv_bc2, wd);
 }
 
 // one hot and 

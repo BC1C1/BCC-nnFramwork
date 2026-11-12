@@ -18,7 +18,7 @@ void Core::compile() {
 	compiler.setAST(ast);
 	compiler.compileAST();
 	isCompile = true;
-#ifdef MODEL_DEBUG
+#if MODEL_DEBUG == 1
 	ast->print();
 	for (size_t i = 0; i < compiler.getCodes().size(); i++) {
 		auto info = compiler.getCodes()[i].toString().toStdString();

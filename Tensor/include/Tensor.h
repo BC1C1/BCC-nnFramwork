@@ -331,6 +331,7 @@ public:
 	int rows() const;
 	int cols() const;
 	bool isTransposed() const;
+	static Tensor noInitLike(const Tensor& other);
 	static Tensor zero(std::initializer_list<int> shape);
 	static Tensor zero(int r, int c) { return zero({ r, c }); }
 	static Tensor randn(std::initializer_list<int> shape, float scale = 1.0f);

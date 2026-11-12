@@ -5,7 +5,7 @@
 #include "Interpreter.h"
 
 #ifndef MODEL_DEBUG
-#define MODEL_DEBUG
+#define MODEL_DEBUG 0
 #endif
 
 class Core

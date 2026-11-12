@@ -19,5 +19,6 @@ private:
 	Tensor softmaxCache;
 	Tensor oneHotCache;
 	Tensor logsoftmaxCache;
+	float eps = 0.1;
 };
 

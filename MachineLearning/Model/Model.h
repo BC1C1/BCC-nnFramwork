@@ -81,9 +81,11 @@ class MyModel : public Model
 {
 public:
 	MyModel() {
+		// TODO: declare all layers
 		addLinear("123", 1, 2);
 	}
 	virtual void forward() override {
+		// TODO: declare links of layers
 		auto x = makeInput("x");
 		auto y = getLayer("123")->forward(x);
 		addOutput(y, "y");
@@ -100,8 +102,8 @@ int main() {
 	MyModel model;
 	model.bindInput("x", x_data);
 	model.bindOutputTarget("y", y_data);
-	model.setLossFunction("MSE");
-	model.setOptimizer("Adam");
+	model.setLossFunction("MSE");	// also can in init
+	model.setOptimizer("Adam");		// also can in init
 	model.run();
 }
 */

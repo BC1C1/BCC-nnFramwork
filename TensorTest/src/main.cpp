@@ -20,12 +20,17 @@
 #include "TensorTest.h"
 
 #include <cstdio>
+#include <cstring>
 #include <exception>
 
 namespace {
 
+const char* g_filter = nullptr;     // argv[1]：只跑组名里含这个子串的组
+
 void runGroup(const char* name, void (*fn)())
 {
+    if (g_filter && !std::strstr(name, g_filter)) return;
+
     printf("\n===== %s =====\n", name);
     fflush(stdout);
 
@@ -48,9 +53,14 @@ void runGroup(const char* name, void (*fn)())
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
+
+    if (argc > 1) {
+        g_filter = argv[1];
+        printf("只跑组名含 \"%s\" 的组\n", g_filter);
+    }
 
     printf("\n########## Tensor 基础测试 ##########\n");
 
@@ -90,6 +100,9 @@ int main()
     runGroup("T11 按行取子集（sliceRowsByIndex）", &tt::runT11);
     runGroup("T12 BatchNorm 的 kernel（sum / sigma / bnOut / bnBackward / running）", &tt::runT12);
     runGroup("T13 BatchNormOp 前反向与训练→推理", &tt::runT13);
+    runGroup("T14 TN 矩阵乘基准（naive / 64×64 / split-K）", &tt::runT14);
+    runGroup("T15 label smoothing 的 kernel 与交叉熵数值", &tt::runT15);
+    runGroup("T16 平均池化原型（数值 / 反向 / 吞吐）", &tt::runT16);
 
     printf("\n########## 全部测试结束：失败 %d 条 ##########\n", tt::fails());
     return tt::fails();

@@ -30,8 +30,10 @@ extern "C" {
 		size_t BM, size_t BN, size_t BK);
 	void launchMatmulNT(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
 	void launchMatmulTN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
-	//void launchMatmulTNBetter(float* ga, float* gb, float* gc,
-	//	size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK);
+	void launchMatmulTNSplitK(const float* ga, const float* gb, float* gc,
+		int M, int N, int K, int splits);
+	void launchMatmulTNBetter(float* ga, float* gb, float* gc,
+		size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK);
 	void launchSumRows(float* ga, float* gb, size_t M, size_t N);
 	void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K);
 	double launchSumKernel(float* g, size_t n);
@@ -76,16 +78,21 @@ extern "C" {
 		size_t N, size_t O, size_t OH, size_t OW);
 	void launchMaxPool2DForward(float* x, float* out, size_t N, size_t C, size_t H, size_t W,
 		size_t ksize, size_t stride, size_t* maxIndex);
+	void launchAvgPool2DForward(float* x, float* out, size_t N, size_t C, size_t H, size_t W,
+		size_t ksize, size_t stride);
 	void launchMaxPool2DBackward(float* grad, float* dX, size_t N, size_t C, size_t H, size_t W,
 		size_t ksize, size_t stride, size_t* maxIndex);
 	// kernel for lossfunction
 	double launchMSELossForward(float* pred, float* real, size_t M, size_t N);
 	void launchMSELossBackwardKernel(float* pred, float* real, float* out, size_t M, size_t N);
 	void launchLogSoftmax(float* input, float* cache, float* out, size_t M, size_t N);
+	void launchLabelSmoothingKernel(const float* y, float* q, size_t n, float eps, size_t N);
 	// kernel for optimizer
 	void launchGeneralUpdateWithMomentum(float* value, float* grad, float* velocity,
 		size_t n, float learning_rate, float momentum);
 	void launchAdamUpdateKernel(float* w, float* g, float* m, float* v, size_t n,
 		float lr, float b1, float b2, float y, int t, float pow1, float pow2);
+	void launchAdamWUpdateKernel(float* w, float* g, float* m, float* v, size_t n,
+		float lr, float b1, float b2, float y, int t, float inv_bc1, float inv_bc2, float wd);
 	bool* launchOneHotAndCompare(float* result, float* real, size_t M, size_t N); // 记得delete[]
 }

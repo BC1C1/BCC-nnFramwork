@@ -9,18 +9,32 @@ void Optimizer::step()
 		auto params = l->getParams();
 		// 通用
 		for (const auto& ps : params) {
-			auto& w = *ps[0];
-			auto& g = *ps[1];
-			auto& m = *ps[2];
-			auto& v = *ps[3];
+			auto& w = *ps.w;
+			auto& g = *ps.g;
+			auto& m = *ps.m;
+			auto& v = *ps.v;
+			auto type = ps.type;
 			assert(w.rows() == g.rows());
 			assert(w.rows() == m.rows());
 			assert(w.rows() == v.rows());
 			assert(w.cols() == g.cols());
 			assert(w.cols() == m.cols());
 			assert(w.cols() == v.cols());
-			launchAdamUpdateKernel(w.data_gpu(), g.data_gpu(), m.data_gpu(), v.data_gpu(), w.size(),
-				learning_rate, b1, b2, epsilon, t, inv_bc1, inv_bc2);
+			switch (type)
+			{
+			case OptimizerConfig::ADAM: {
+				launchAdamUpdateKernel(w.data_gpu(), g.data_gpu(), m.data_gpu(), v.data_gpu(), w.size(),
+					learning_rate, b1, b2, epsilon, t, inv_bc1, inv_bc2);
+				break;
+			}
+			case OptimizerConfig::ADAMW: {
+				launchAdamWUpdateKernel(w.data_gpu(), g.data_gpu(), m.data_gpu(), v.data_gpu(), w.size(),
+					learning_rate, b1, b2, epsilon, t, inv_bc1, inv_bc2, 5e-2);
+				break;
+			}
+			default:
+				throw std::runtime_error("no type for params");
+			}
 		}
 	}
 }

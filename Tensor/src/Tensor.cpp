@@ -30,6 +30,11 @@ bool Tensor::isTransposed() const
     return rank() == 2 && strides()[0] == 1 && strides()[1] == shape()[0];
 }
 
+Tensor Tensor::noInitLike(const Tensor& other)
+{
+    return Tensor(other.shape(), other.rank());
+}
+
 Tensor Tensor::zero(std::initializer_list<int> shape)
 {
     Tensor ret(shape);
@@ -158,8 +163,13 @@ Tensor Tensor::matmul(const Tensor& A, const Tensor& B)
         else {
             if (!B.isTransposed()) {
                 Tensor ret(M, N);
-                launchMatmulTN(A.data(), B.data(), ret.data(), M, N, K);
-                //launchMatmulTNBetter(A.data(), B.data(), ret.data(), M, N, K, 32, 32, 16);
+                if (K > 4 * M && K > 4 * N) {
+                    launchMatmulTNSplitK(A.data(), B.data(), ret.data(), M, N, K, 32);
+                }
+                else {
+                    launchMatmulTN(A.data(), B.data(), ret.data(), M, N, K);
+                }
+                //launchMatmulTNBetter(A.data(), B.data(), ret.data(), M, N, K, 64, 64, 16);
                 return ret;
             }
             else {

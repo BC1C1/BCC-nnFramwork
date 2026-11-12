@@ -38,8 +38,27 @@
 #include "T11_RowIndex.h"
 #include "T12_BatchNorm.h"
 #include "T13_BatchNormOp.h"
+#include "T14_MatmulBench.h"
+#include "T15_LabelSmoothing.h"
+#include "T16_AvgPool.h"
 
 namespace tt {
+
+// T14 的实现在 src/T14_matmul_bench.cu（nvcc 编译），这里只做失败计数转发。
+inline void runT14()
+{
+#if TT_ENABLE_MATMULBENCH_TEST
+    fails() += tt14RunAll();
+#endif
+}
+
+// T16 的实现在 src/T16_avgpool.cu（nvcc 编译），这里只做失败计数转发。
+inline void runT16()
+{
+#if TT_ENABLE_AVGPOOL_TEST
+    fails() += tt16RunAll();
+#endif
+}
 
 inline void runAll()
 {
@@ -57,6 +76,9 @@ inline void runAll()
     runT11();
     runT12();
     runT13();
+    runT14();
+    runT15();
+    runT16();
 }
 
 } // namespace tt

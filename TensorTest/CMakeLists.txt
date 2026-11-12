@@ -13,8 +13,15 @@ add_executable(TensorTest
     include/T11_RowIndex.h
     include/T12_BatchNorm.h
     include/T13_BatchNormOp.h
+    include/T14_MatmulBench.h
+    include/T16_AvgPool.h
     include/TensorTest.h
     src/main.cpp
+    # T14 里有一个 split-K 的 __global__ 原型，必须是 .cu 才编得过。
+    # 它只测吞吐、不进 Tensor 库。
+    src/T14_matmul_bench.cu
+    # T16 的 avgpool 原型同理：三个 __global__ 只在本测试目标里编译。
+    src/T16_avgpool.cu
 )
 
 target_include_directories(TensorTest PRIVATE
@@ -29,4 +36,4 @@ target_include_directories(TensorTest PRIVATE
 # Matrix 编译，测试也不该把这条线搅回去。
 # Qt5::Core 只为 T13 的 QVector（Operator.h 的接口用它），T12 及以前的组
 # 完全不碰 Qt。
-target_link_libraries(TensorTest PRIVATE Tensor Qt5::Core)
+target_link_libraries(TensorTest PRIVATE Tensor Qt5::Core CUDA::cudart)
