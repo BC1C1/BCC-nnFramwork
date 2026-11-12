@@ -195,6 +195,48 @@ extern "C" void launchElementwiseMul(float* ga, float* gb, float* gc, size_t n) 
 	elementwiseMulKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, n);
 }
 
+// 2d elementwise mul with broadcast kernel
+__global__ void elementwiseMulWith2DBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	size_t M, size_t N, int as0, int as1, int bs0, int bs1) {
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= M || j >= N) return;
+	gc[i * N + j] = ga[i * as0 + j * as1] * gb[i * bs0 + j * bs1];
+}
+
+extern "C" void launchElementwiseMul2DWithBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+	int as0, int as1, int bs0, int bs1) {
+	dim3 threads = { 16, 16 };
+	dim3 blocks = {
+		static_cast<unsigned int>((threads.x + N - 1) / threads.x),
+		static_cast<unsigned int>((threads.y + M - 1) / threads.y)
+	};
+	elementwiseMulWith2DBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, as0, as1, bs0, bs1);
+}
+
+// elementwise mul with broadcast kernel
+__global__ void elementwiseMulBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= total) return;
+	int aidx = 0, bidx = 0, r = i;
+	for (int k = 0; k < rank; k++) {
+		int s = cs[k];
+		int t = r / s;
+		r %= s;
+		aidx += t * as[k];
+		bidx += t * bs[k];
+	}
+	gc[i] = ga[aidx] * gb[bidx];
+}
+
+extern "C" void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
+	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + total - 1) / threads;
+	elementwiseMulBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
+}
+
 // elementwise mul in place kernel
 __global__ void elementwiseMulInPlaceKernel(float* __restrict__ ga, float* __restrict__ gb, size_t n) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -662,6 +704,294 @@ extern "C" void launchShiftImg(float* ga, float* gb,
 	dim3 blocks = { dx, dy, dz };
 	shiftImgKernel << <blocks, threads, 0, getStream() >> > (ga, gb, N, C, H, W, random_list, maxShift);
 }
+
+// flip horizontally
+__global__ void flipHorizontallyKernel(float* __restrict__ in, float* __restrict__ out, 
+	size_t N, size_t C, size_t H, size_t W, bool* isFlip) {
+	unsigned int n = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int h = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int w = blockIdx.x * blockDim.x + threadIdx.x;
+	if (n >= N || h >= H || w >= W) return;
+	size_t HW = H * W;
+	size_t CHW = C * HW;
+	size_t base = n * CHW + h * W;
+	for (size_t c = 0; c < C; c++) {
+		size_t idx = base + c * HW;
+		out[idx + w] = isFlip[n] ? in[idx + W - 1 - w] : in[idx + w];
+	}
+}
+
+extern "C" void launchFlipHorizontally(float* in, float* out,
+	size_t N, size_t C, size_t H, size_t W, bool* isFlip) {
+	dim3 threads = { 16, 4, 4 };
+	unsigned int dx = static_cast<unsigned int>((threads.x + W - 1) / threads.x);
+	unsigned int dy = static_cast<unsigned int>((threads.y + H - 1) / threads.y);
+	unsigned int dz = static_cast<unsigned int>((threads.z + N - 1) / threads.z);
+	dim3 blocks = { dx, dy, dz };
+	flipHorizontallyKernel << <blocks, threads, 0, getStream() >> > (in, out, N, C, H, W, isFlip);
+}
+
+// cutout
+__global__ void cutoutKernel(float* img, size_t N, size_t C, size_t H, size_t W,
+	const float* rnd, int L) {
+	unsigned n = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned h = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned w = blockIdx.x * blockDim.x + threadIdx.x;
+	if (n >= N || h >= H || w >= W) return;
+
+	const int cx = (int)(rnd[n * 2] * W);
+	const int cy = (int)(rnd[n * 2 + 1] * H);
+	const int x0 = cx - L / 2, y0 = cy - L / 2;
+
+	if (w < x0 || w >= x0 + L || h < y0 || h >= y0 + L) return;
+
+	const size_t HW = H * W, CHW = C * HW;
+	const size_t base = n * CHW + h * W;
+	for (size_t c = 0; c < C; c++)
+		img[base + c * HW + w] = 0.0f;
+}
+
+extern "C" void launchCutoutKernel(float* img, size_t N, size_t C, size_t H, size_t W,
+	const float* fnd, int L) {
+	dim3 threads = { 16, 4, 4 };
+	unsigned int dx = static_cast<unsigned int>((threads.x + W - 1) / threads.x);
+	unsigned int dy = static_cast<unsigned int>((threads.y + H - 1) / threads.y);
+	unsigned int dz = static_cast<unsigned int>((threads.z + N - 1) / threads.z);
+	dim3 blocks = { dx, dy, dz };
+	cutoutKernel << <blocks, threads, 0, getStream() >> > (img, N, C, H, W, fnd, L);
+}
+
+__global__ void sumOneDimKernel(float* __restrict__ ga, float* __restrict__ gb, 
+	size_t M, size_t C, float scale, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	float value = 0;
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		bool f = base >= M;
+		value += f ? 0.0f : ga[base * C + j];
+	}
+	atomicAdd(&gb[j], value * scale);
+}
+
+extern "C" void launchSumOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K)
+{
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	cudaMemsetAsync(gb, 0, C * sizeof(float), getStream());
+	sumOneDimKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, C, scale, K);
+}
+
+__global__ void sumPowOneDimKernel(const float* __restrict__ ga, float* __restrict__ gb,
+	size_t M, size_t C, float scale, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	float value = 0;
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		bool f = base >= M;
+		value += f ? 0.0f : ga[base * C + j] * ga[base * C + j];
+	}
+	atomicAdd(&gb[j], value * scale);
+}
+
+extern "C" void launchsumPowOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K)
+{
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	cudaMemsetAsync(gb, 0, C * sizeof(float), getStream());
+	sumPowOneDimKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, C, scale, K);
+}
+
+__global__ void sumElementwiseMulOneDim(const float* __restrict__ ga, const float* __restrict__ gb,
+	float* __restrict__ out, size_t M, size_t C,
+	float scale, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	float value = 0;
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		bool f = base >= M;
+		value += f ? 0.0f : ga[base * C + j] * gb[base * C + j];
+	}
+	atomicAdd(&out[j], value * scale);
+}
+
+extern "C" void launchSumElementwiseMulOneDim(float* ga, float* gb, float* out, size_t M, size_t C,
+	float scale, size_t K)
+{
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	cudaMemsetAsync(out, 0, C * sizeof(float), getStream());
+	sumElementwiseMulOneDim << <blocks, threads, 0, getStream() >> > (ga, gb, out, M, C, scale, K);
+}
+
+__global__ void bnBackwardKernel(const float* __restrict__ grad, const float* __restrict__ gamma, 
+	const float* __restrict__ xhat, const float* __restrict__ var, 
+	const float* __restrict__ dxhat_mean, const float* __restrict__ dxhat_xhat_mean, 
+	float* __restrict__ dx, float eps, size_t M, size_t C, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	auto d1 = dxhat_mean[j];
+	auto scale = rsqrtf(var[j] + eps);
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		if (base >= M) return;
+		auto idx = base * C + j;
+		auto dxhat = grad[idx] * gamma[j];
+		auto d2 = xhat[idx] * dxhat_xhat_mean[j];
+		dx[idx] = scale * (dxhat - d1 - d2);
+	}
+}
+
+extern "C" void launchBNBackward(const float* grad, const float* gamma, const float* xhat,
+	const float* var, const float* xhat_mean, const float* dxhat_xhat_mean, float* dx,
+	float eps, size_t M, size_t C, size_t K)
+{
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	bnBackwardKernel << <blocks, threads, 0, getStream() >> > (grad, gamma, xhat, var, xhat_mean,
+		dxhat_xhat_mean, dx, eps, M, C, K);
+}
+
+__global__ void sigmaOneDimKernel(float* __restrict__ ga, float* __restrict__ gb,
+	float* __restrict__ miu,
+	size_t M, size_t C, float scale, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	float value = 0;
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		bool f = base >= M;
+		value += f ? 0.0f : (ga[base * C + j] - miu[j]) * (ga[base * C + j] - miu[j]);
+	}
+	atomicAdd(&gb[j], value * scale);
+} // 这样不用减
+
+extern "C" void launchSigmaOneDim(float* ga, float* gb, float* miu, 
+	size_t M, size_t C, float scale, size_t K)
+{
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	cudaMemsetAsync(gb, 0, C * sizeof(float), getStream());
+	sigmaOneDimKernel << <blocks, threads, 0, getStream() >> > (ga, gb, miu, M, C, scale, K);
+}
+
+__global__ void bnOutKernel(const float* __restrict__ x, const float* __restrict__ miu,
+	const float* __restrict__ var, float* __restrict__ out,
+	const float* __restrict__ gamma, const float* __restrict__ beta, float eps,
+	size_t M, size_t C, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	auto s = rsqrtf(var[j] + eps);
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		if (base >= M) return;
+		auto idx = base * C + j;
+		auto value = (x[idx] - miu[j]) * s;
+		out[idx] = gamma[j] * value + beta[j];
+	}
+}
+
+extern "C" void launchBNOutKernel(float* x, float* miu, float* var, float* out,
+	float* gamma, float* beta, float eps, size_t M, size_t C, size_t K) {
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	bnOutKernel << <blocks, threads, 0, getStream() >> > (x, miu, var, out, gamma, beta,
+		eps, M, C, K);
+}
+
+__global__ void bnOutAndCacheKernel(const float* __restrict__ x, const float* __restrict__ miu, 
+	const float* __restrict__ var, float* __restrict__ out, float* __restrict__ cache,
+	const float* __restrict__ gamma, const float* __restrict__ beta, float eps,
+	size_t M, size_t C, size_t K)
+{
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	if (i * K >= M || j >= C) return;
+	auto s = rsqrtf(var[j] + eps);
+	for (int k = 0; k < K; k++) {
+		auto base = i * K + k;
+		if (base >= M) return;
+		auto idx = base * C + j;
+		auto value = (x[idx] - miu[j]) * s;
+		cache[idx] = value;
+		out[idx] = gamma[j] * value + beta[j];
+	}
+}
+
+extern "C" void launchBNOutAndCacheKernel(float* x, float* miu, float* var, float* out, float* cache,
+	float* gamma, float* beta, float eps, size_t M, size_t C, size_t K) {
+	if (M == 0 || C == 0) return;
+	size_t M_new = (M + K - 1) / K;
+	dim3 threads(64, 4);
+	dim3 blocks(
+		static_cast<unsigned>((C + threads.x - 1) / threads.x),
+		static_cast<unsigned>((M_new + threads.y - 1) / threads.y)
+	);
+	bnOutAndCacheKernel << <blocks, threads, 0, getStream() >> > (x, miu, var, out, cache, gamma, beta,
+		eps, M, C, K);
+}
+
+__global__ void updateRunningMiuAndVarKernel(const float* __restrict__ miu, const float* __restrict__ var,
+	float* __restrict__ running_miu, float* __restrict__ running_var, float momentum, size_t M, size_t C) {
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	if (j >= C) return;
+	float var_unbiased = (M > 1) ? var[j] * (float)M / (float)(M - 1) : var[j];
+	running_var[j] = (1.0f - momentum) * running_var[j] + momentum * var_unbiased;
+	running_miu[j] = (1.0f - momentum) * running_miu[j] + momentum * miu[j];
+}
+
+extern "C" void launchUpdateRunningMiuAndVar(float* miu, float* var,
+	float* running_miu, float* running_var, float momoentum, size_t M, size_t C) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + C - 1) / threads;
+	updateRunningMiuAndVarKernel << <blocks, threads, 0, getStream() >> > (miu, var, running_miu, running_var,
+		momoentum, M, C);
+}
+
 
 // linear forward kernel
 __global__ void linearForwardKernel(float* __restrict__ x, float* __restrict__ W,

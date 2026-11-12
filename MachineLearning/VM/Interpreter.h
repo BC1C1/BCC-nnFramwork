@@ -55,6 +55,7 @@ private:
 	void execute_load_int(QVariant& operand);
 	void execute_load_float(QVariant& operand);
 	void execute_load_string(QVariant& operand);
+	void execute_load_bool(QVariant& operand);
 	void execute_load_list();
 	void execute_load_none();
 	void execute_load_name(QVariant& operand);

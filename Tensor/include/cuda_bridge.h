@@ -21,7 +21,11 @@ extern "C" {
 	void launchScaleMul(float* ga, float* gb, size_t n, float value);
 	void launchScaleMulInPlace(float* g, size_t n, float value);
 	void launchElementwiseMul(float* ga, float* gb, float* gc, size_t n);
+	void launchElementwiseMul2DWithBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+		int as0, int as1, int bs0, int bs1);
 	void launchElementwiseMulInPlace(float* ga, float* gb, size_t n);
+	void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
+		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
 	void launchMatmulNN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K,
 		size_t BM, size_t BN, size_t BK);
 	void launchMatmulNT(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
@@ -40,6 +44,25 @@ extern "C" {
 	void launchFillUniform(float* dst, size_t n);
 	void launchShiftImg(float* ga, float* gb,
 		size_t N, size_t C, size_t H, size_t W, const float* random_list, int maxShift);
+	void launchFlipHorizontally(float* in, float* out,
+		size_t N, size_t C, size_t H, size_t W, bool* isFlip);
+	void launchCutoutKernel(float* img, size_t N, size_t C, size_t H, size_t W,
+		const float* fnd, int L);
+	void launchSumOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K);
+	void launchsumPowOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K);
+	void launchSumElementwiseMulOneDim(float* ga, float* gb, float* out, size_t M, size_t C,
+		float scale, size_t K);
+	void launchBNBackward(const float* grad, const float* gamma, const float* xhat,
+		const float* var, const float* xhat_mean, const float* xhat_2_mean, float* dx,
+		float eps, size_t M, size_t C, size_t K);
+	void launchSigmaOneDim(float* ga, float* gb, float* miu,
+		size_t M, size_t C, float scale, size_t K);
+	void launchBNOutKernel(float* x, float* miu, float* var, float* out,
+		float* gamma, float* beta, float eps, size_t M, size_t C, size_t K);
+	void launchBNOutAndCacheKernel(float* x, float* miu, float* var, float* out, float* cache,
+		float* gamma, float* beta, float eps, size_t M, size_t C, size_t K);
+	void launchUpdateRunningMiuAndVar(float* miu, float* var,
+		float* running_miu, float* running_var, float momoentum, size_t M, size_t C);
 	// kernel for layers
 	void launchLinearForward(float* x, float* W, float* b, float* result,
 		size_t in_dim, size_t out_dim, size_t N);

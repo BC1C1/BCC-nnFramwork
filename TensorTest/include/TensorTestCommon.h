@@ -107,6 +107,23 @@ constexpr double kExactTol = 1e-12;
 #define TT_ENABLE_ROWIDX_TEST 1
 #endif
 
+// ---------------------------------------------------------------------------
+// T12 / T13：BatchNorm
+//
+// T12 只依赖 Tensor（直接调 launch*，和 T3 一样），随时可跑；
+// T13 额外需要 MachineLearning/Operators/Operator.h 和 Qt 的 QVector（BatchNormOp
+// 是 header-only 的，不链 MachineLearning 库），CMake 里给 TensorTest 补了
+// include 目录和 Qt5::Core。两个开关分开，是为了在只有 Tensor 的环境里能单独
+// 关掉 T13。
+// ---------------------------------------------------------------------------
+#ifndef TT_ENABLE_BN_TEST
+#define TT_ENABLE_BN_TEST 1
+#endif
+
+#ifndef TT_ENABLE_BNOP_TEST
+#define TT_ENABLE_BNOP_TEST 1
+#endif
+
 inline bool exact(double a, double b) { return std::fabs(a - b) < kExactTol; }
 
 // ---------------------------------------------------------------------------

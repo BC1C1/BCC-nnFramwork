@@ -88,6 +88,8 @@ int main()
     runGroup("T9 归约（sumRows / sumCols / sum）", &tt::runT9);
     runGroup("T10 卷积形状变形（im2col / col2im）", &tt::runT10);
     runGroup("T11 按行取子集（sliceRowsByIndex）", &tt::runT11);
+    runGroup("T12 BatchNorm 的 kernel（sum / sigma / bnOut / bnBackward / running）", &tt::runT12);
+    runGroup("T13 BatchNormOp 前反向与训练→推理", &tt::runT13);
 
     printf("\n########## 全部测试结束：失败 %d 条 ##########\n", tt::fails());
     return tt::fails();

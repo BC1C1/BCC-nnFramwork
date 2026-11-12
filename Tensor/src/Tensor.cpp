@@ -113,18 +113,25 @@ void Tensor::iadd(Tensor& A, const Tensor& B)
 
 Tensor Tensor::elementwiseMul(const Tensor& A, const Tensor& B)
 {
-    if (A.isMatrix() && B.isMatrix()) {
-        auto row = A.dim(0);
-        auto col = A.dim(1);
-        auto a = A.contiguous();
-        auto b = B.contiguous();
-        assert(b.dim(0) == row);
-        assert(b.dim(1) == col);
-        Tensor ret(row, col);
-        launchElementwiseMul(a.data(), b.data(), ret.data(), row * col);
-        return ret;
+    // 如果形状相同且连续，走最简单的模式
+    if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
+        Tensor C(A.shape(), A.rank());
+        launchElementwiseMul(A.data(), B.data(), C.data(), A.size());
+        return C;
     }
-    throw std::runtime_error("TODO:");
+    View targetView = A.view_.broadcastShape(B.view_);
+    if (!targetView.isValid())
+        throw std::runtime_error("cannot broadcast");
+    auto a = A.broadcastTo(targetView);
+    auto b = B.broadcastTo(targetView);
+    Tensor C(targetView.getShape(), targetView.getRank());
+    if (a.isMatrix() && b.isMatrix()) {
+        launchElementwiseMul2DWithBroadcast(a.data(), b.data(), C.data(),
+            C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
+        return C;
+    }
+    launchElementwiseMulBroadcast(a.data(), b.data(), C.data(), a.rank(), C.strides(), a.strides(), b.strides(), C.size());
+    return C;
 }
 
 Tensor Tensor::matmul(const Tensor& A, const Tensor& B)
@@ -282,10 +289,15 @@ Tensor Tensor::operator+(const Tensor& other) const
     return Tensor::add(*this, other);
 }
 
-Tensor Tensor::operator+=(const Tensor& other)
+Tensor& Tensor::operator+=(const Tensor& other)
 {
     Tensor::iadd(*this, other);
     return *this;
+}
+
+Tensor Tensor::operator*(const Tensor& other) const
+{
+    return Tensor::elementwiseMul(*this, other);
 }
 
 Tensor Tensor::elementwiseMul(const Tensor& other) const

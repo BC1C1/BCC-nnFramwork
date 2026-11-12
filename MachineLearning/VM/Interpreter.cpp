@@ -4,6 +4,7 @@ using pointer = MObject::pointer;
 
 Interpreter::Interpreter() {
 	envir = makeShared<Environment>();
+	envir->assignHere("!isTrain", makeShared<BoolObject>(true));
 }
 
 void Interpreter::setCode(const QVector<Instruction>& codes) {
@@ -46,6 +47,7 @@ void Interpreter::run() {
 		case Code::LOAD_INT:			execute_load_int(operand);				break;
 		case Code::LOAD_FLOAT:			execute_load_float(operand);			break;
 		case Code::LOAD_STRING:			execute_load_string(operand);			break;
+		case Code::LOAD_BOOL:			execute_load_bool(operand);				break;
 		case Code::LOAD_LIST:			execute_load_list();					break;
 		case Code::LOAD_NONE:			execute_load_none();					break;
 		case Code::LOAD_NAME:			execute_load_name(operand);				break;
@@ -96,6 +98,13 @@ void Interpreter::execute_load_float(QVariant& operand) {
 void Interpreter::execute_load_string(QVariant& operand) {
 	QString value = operand.toString();
 	auto obj = makeShared<StringObject>(value);
+	pushValue(obj);
+}
+
+void Interpreter::execute_load_bool(QVariant& operand)
+{
+	bool value = operand.toBool();
+	auto obj = makeShared<BoolObject>(value);
 	pushValue(obj);
 }
 
@@ -264,7 +273,7 @@ void Interpreter::execute_create_loss() {
 }
 
 void Interpreter::execute_create_op(QVariant& operand) {
-	auto configData = operand.value<StringIntHash>();
+	auto configData = operand.value<QVariantHash>();
 	auto stringObj = popValue();
 	assert(stringObj->getType() == MType::String);
 	auto operatorName = stringObj->getValue().toString();
@@ -285,6 +294,10 @@ void Interpreter::execute_create_optimizer(QVariant& operand) {
 void Interpreter::execute_forward(QVariant& operand) {
 	auto opObj = popValue();
 	auto paramlist = popValue();
+	assert(paramlist->getType() == MType::List);
+	auto obj = (ListObject*)(paramlist.get());
+	auto isTrain = envir->getObject("!isTrain");
+	obj->getData().append(isTrain);
 	auto result = opObj->__forward__(paramlist);
 	pushValue(result);
 	//assert(result->getType() == MType::List);

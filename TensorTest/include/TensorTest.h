@@ -36,6 +36,8 @@
 #include "T9_Reduce.h"
 #include "T10_Conv.h"
 #include "T11_RowIndex.h"
+#include "T12_BatchNorm.h"
+#include "T13_BatchNormOp.h"
 
 namespace tt {
 
@@ -53,6 +55,8 @@ inline void runAll()
     runT9();
     runT10();
     runT11();
+    runT12();
+    runT13();
 }
 
 } // namespace tt

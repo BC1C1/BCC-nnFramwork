@@ -67,3 +67,8 @@ FlattenOperatorGNode::FlattenOperatorGNode()
 AddOpGNode::AddOpGNode() : GNode(GNodeType::AddOp)
 {
 }
+
+BatchNormGNode::BatchNormGNode(size_t C, float m, float eps)
+	: GNode(GNodeType::BatchNorm), C(C), m(m), eps(eps)
+{
+}

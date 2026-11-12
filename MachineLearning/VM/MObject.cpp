@@ -1,37 +1,37 @@
 #include "MObject.h"
 
 using pointer = MObject::pointer;
-OperatorObject::OperatorObject(const QString& opName, StringIntHash&& configData) : MObject(MType::Operator)
+OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData) : MObject(MType::Operator)
 {
 	if (opName == "LinearOperator") {
-		int I = configData["I"];
-		int O = configData["O"];
+		int I = configData["I"].toInt();
+		int O = configData["O"].toInt();
 		op = makeShared<LinearOp>(LinearOp::LinearConfitData{ I, O });
 	}
 	else if (opName == "Conv2DOperator") {
-		int H = configData["H"];
-		int W = configData["W"];
-		int I = configData["I"];
-		int O = configData["O"];
-		int OH = configData["OH"];
-		int OW = configData["OW"];
-		int K = configData["K"];
-		int stride = configData["stride"];
-		int padding = configData["padding"];
+		int H = configData["H"].toInt();
+		int W = configData["W"].toInt();
+		int I = configData["I"].toInt();
+		int O = configData["O"].toInt();
+		int OH = configData["OH"].toInt();
+		int OW = configData["OW"].toInt();
+		int K = configData["K"].toInt();
+		int stride = configData["stride"].toInt();
+		int padding = configData["padding"].toInt();
 		op = makeShared<Conv2DOp>(Conv2DOp::Conv2DConfigData{ H, W, OH, OW, I, O, K, stride, padding });
 	}
 	else if (opName == "ReLUOperator") {
 		op = makeShared<ReLUOp>();
 	}
 	else if (opName == "MaxPool2DOperator") {
-		int H = configData["H"];
-		int W = configData["W"];
-		int C = configData["C"];
-		int OH = configData["OH"];
-		int OW = configData["OW"];
-		int K = configData["K"];
-		int stride = configData["stride"];
-		int padding = configData["padding"];
+		int H = configData["H"].toInt();
+		int W = configData["W"].toInt();
+		int C = configData["C"].toInt();
+		int OH = configData["OH"].toInt();
+		int OW = configData["OW"].toInt();
+		int K = configData["K"].toInt();
+		int stride = configData["stride"].toInt();
+		int padding = configData["padding"].toInt();
 		op = makeShared<MaxPool2DOp>(MaxPool2DOp::MaxPoolConfigData{ H, W, OH, OW, C, K, stride });
 	}
 	else if (opName == "FlattenOperator") {
@@ -39,6 +39,12 @@ OperatorObject::OperatorObject(const QString& opName, StringIntHash&& configData
 	}
 	else if (opName == "AddOperator") {
 		op = makeShared<AddOp>();
+	}
+	else if (opName == "BatchNormOperator") {
+		int C = configData["C"].toInt();
+		float m = configData["m"].toFloat();
+		float e = configData["e"].toFloat();
+		op = makeShared<BatchNormOp>(BatchNormOp::BatchNormConfig{ C, m, e });
 	}
 }
 
@@ -70,12 +76,13 @@ pointer OperatorObject::__backward__(const pointer& list)
 pointer OperatorObject::forward(const pointer& list) {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
+	auto s = l->getData().size();
 	QVector<Tensor*> d;
-	for (auto& p : l->getData()) {
-		assert(p->getType() == MType::Tensor);
-		d.append(((TensorObject*)(p.get()))->matrix_ptr());
+	for (int i = 0; i < s - 1; i++) {
+		assert(l->getData()[i]->getType() == MType::Tensor);
+		d.append(((TensorObject*)(l->getData()[i].get()))->tensor_ptr());
 	}
-	auto ret = op->forward(d);
+	auto ret = op->forward(d, l->getData()[s - 1]->asBool());
 	QVector<pointer> rlist;
 	for (auto& r : ret)
 		rlist.append(makeShared<TensorObject>(r));
@@ -89,7 +96,7 @@ pointer OperatorObject::backward(const pointer& list)
 	QVector<Tensor*> d;
 	for (auto& p : l->getData()) {
 		assert(p->getType() == MType::Tensor);
-		d.append(((TensorObject*)(p.get()))->matrix_ptr());
+		d.append(((TensorObject*)(p.get()))->tensor_ptr());
 	}
 	auto ret = op->backward(d);
 	QVector<pointer> rlist;
@@ -223,14 +230,15 @@ pointer LossFunctionObject::__forward__(const pointer& list)
 {
 	assert(list->getType() == MType::List);
 	auto listobj = (ListObject*)(list.get());
-	assert(listobj->getData().size() == 2);
+	assert(listobj->getData().size() == 3);
 	auto pred = listobj->getData()[0];
 	auto real = listobj->getData()[1];
+	bool isTrain = listobj->getData()[2]->asBool();
 	assert(pred->getType() == MType::Tensor);
 	assert(real->getType() == MType::Tensor);
 	auto predMatrix = (TensorObject*)(pred.get());
 	auto realMatrix = (TensorObject*)(real.get());
-	double ret = loss->forward(*predMatrix->matrix_ptr(), *realMatrix->matrix_ptr());
+	double ret = loss->forward(*predMatrix->tensor_ptr(), *realMatrix->tensor_ptr());
 	auto floatObj = makeShared<FloatObject>(ret);
 	QVector<pointer> result;
 	result.append(floatObj);
@@ -297,7 +305,7 @@ DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset
 	auto values = this->dataset->values();
 	assert(values[0]->getType() == MType::Tensor);
 	auto mobj = (TensorObject*)(values[0].get());
-	this->N = mobj->matrix_ptr()->rows();
+	this->N = mobj->tensor_ptr()->rows();
 	std::mt19937 rng(42);
 	std::vector<size_t> list(N);
 	std::iota(list.begin(), list.end(), 0);
@@ -375,7 +383,7 @@ pointer DatasetObject::getNextBatchSet()
 	for (auto iter = container.begin(); iter != container.end(); ++iter) {
 		assert(iter.value()->getType() == MType::Tensor);
 		auto matrixObj = (TensorObject*)(iter.value().get());
-		auto outputData = matrixObj->matrix_ptr()->sliceRowsByIndex(beginidx, batchsize);
+		auto outputData = matrixObj->tensor_ptr()->sliceRowsByIndex(beginidx, batchsize);
 		result_container[iter.key()] = makeShared<TensorObject>(outputData);
 	}
 	batchptr = nextBatchPtr;
@@ -437,6 +445,11 @@ pointer BoolObject::__and__(const pointer& right) const
 		break;
 	}
 	}
+}
+
+bool BoolObject::asBool() const
+{
+	return value;
 }
 
 pointer NoneObject::__ne__(const pointer& right) const

@@ -108,6 +108,11 @@ APointer FlowBuilder::makeObserve(const QString& id, const QVector<Var>& obj)
 	return makeShared<ObserveANode>(id, observelist);
 }
 
+APointer FlowBuilder::makeSetIsTrain(bool isTrain)
+{
+	return makeAssign("!isTrain", makeShared<BoolANode>(isTrain));
+}
+
 TemplateHandle<InsertPoint> FlowBuilder::makeTrainTemplate()
 {
 	// epochs和i都是模板声明的变量
@@ -185,9 +190,11 @@ TemplateHandle<InsertPoint> FlowBuilder::makePridictTemplate()
 	auto while_template = makeTemplateBlock(std::move(bodyStmts), hook);
 
 	QVector<APointer> statements;
+	statements.append(makeSetIsTrain(false));
 	statements.append(makeResetValidBatch());
 	statements.append(makeNextValidBatch());
 	statements.append(makeWhile(condition, while_template));
+	statements.append(makeSetIsTrain(true));
 	auto block = makeBlock(std::move(statements));
 	return TemplateHandle<InsertPoint>{ block, hook };
 }

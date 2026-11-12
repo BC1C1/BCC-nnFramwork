@@ -52,6 +52,7 @@ public:
 		size_t padding = 0);
 	void addFlatten(const QString& name);
 	void addAdd(const QString& name);
+	void addBatchNorm(const QString& name, size_t C, float momentum, float eps);
 	GPointer getLayer(const QString& name);
 	QPair<Graph, QHash<QString, GPointer>> getGraphData();
 	void run();

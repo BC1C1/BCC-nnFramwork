@@ -10,7 +10,7 @@ public:
 	Operator(const Operator&) = delete;
 	Operator& operator=(const Operator&) = delete;
 public:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) = 0;
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) = 0;
 	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) = 0;
 	virtual QVector<QVector<Tensor*>> getParams() = 0;
 
@@ -41,7 +41,7 @@ public:
 		return QVector<QVector<Tensor*>>{ { &W, &dW, &mW, &vW }, { &b, &db, &mb, &vb } };
 	}
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		// A is ((N OH OW), (I K K)), kernel is (O, (I K K)), bias is (1, O), 
 		// out is (N, (O OH OW))
 		assert(matrixes.size() == 1);
@@ -88,7 +88,7 @@ public:
 public:
 	LinearOp() {}
 	LinearOp(const LinearConfitData& data) : data(data) {
-		W = Tensor::randn({ data.O, data.I }, 1.0f / sqrt(data.I * data.O));
+		W = Tensor::randn({ data.O, data.I }, sqrt(2.0f / data.I));
 		b = Tensor::zero(1, data.O);
 		dW = Tensor::zero(data.O, data.I);
 		db = Tensor::zero(1, data.O);
@@ -103,7 +103,7 @@ public:
 	}
 
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
 		const Tensor& x = *matrixes[0];
 		this->x = x;
@@ -123,13 +123,122 @@ private:
 	Tensor dW, db, mW, mb, vW, vb;
 };
 
+// see dim(1) as feature
+class BatchNormOp : public Operator
+{
+public:
+	struct BatchNormConfig { int C; float momentum, epsilon; };
+public:
+	BatchNormOp(const BatchNormConfig& config) : config(config) {
+		gamma = Tensor(1, config.C);
+		gamma.fill(1);
+		beta = Tensor::zero(1, config.C);
+		dW = Tensor::zero(1, config.C);
+		db = Tensor::zero(1, config.C);
+		mW = Tensor::zero(1, config.C);
+		mb = Tensor::zero(1, config.C);
+		vW = Tensor::zero(1, config.C);
+		vb = Tensor::zero(1, config.C);
+		running_miu = Tensor::zero(1, config.C);
+		running_sigma = Tensor(1, config.C);
+		running_sigma.fill(1);
+		sigma = Tensor(1, config.C);
+		sigma.fill(1);
+	}
+	virtual ~BatchNormOp() {}
+	virtual QVector<QVector<Tensor*>> getParams() override {
+		return QVector<QVector<Tensor*>>{ { &gamma, & dW, & mW, & vW }, { &beta, &db, &mb, &vb } };
+	}
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == 1);
+		const Tensor& x = *matrixes[0];
+		assert(x.dim(1) == config.C);
+
+		std::vector<int> list(x.rank());
+		std::iota(list.begin(), list.end(), 0);
+		for (int i = 1; i < x.rank() - 1; i++) list[i]++;
+		list[x.rank() - 1] = 1;
+
+		const int M = x.size() / x.dim(1);
+		auto t = x.permute(list);
+		auto x_ = t.reshape({ M, config.C });
+		const size_t K = 128;
+		Tensor y(M, config.C);
+
+		if (isTrain) {
+			Tensor miu(1, config.C);
+			launchSumOneDim(x_.data(), miu.data(), M, config.C, 1.0f / M, K);
+			launchSigmaOneDim(x_.data(), sigma.data(), miu.data(), M, config.C, 1.0f / M, K);
+			xhat = Tensor(M, config.C);
+			launchBNOutAndCacheKernel(x_.data(), miu.data(), sigma.data(), y.data(), xhat.data(),
+				gamma.data(), beta.data(), config.epsilon, M, config.C, K);
+			launchUpdateRunningMiuAndVar(miu.data(), sigma.data(), running_miu.data(), running_sigma.data(),
+				config.momentum, M, config.C);
+		}
+		else {
+			// xhat = Tensor();
+			launchBNOutKernel(x_.data(), running_miu.data(), running_sigma.data(), y.data(),
+				gamma.data(), beta.data(), config.epsilon, M, config.C, K);
+		}
+
+		const auto tshape = t.shape();
+		std::vector<int> backShape(tshape.begin(), tshape.begin() + x.rank());
+		std::vector<int> rlist(x.rank());
+		std::iota(rlist.begin(), rlist.end(), -1);
+		rlist[0] = 0; rlist[1] = x.rank() - 1;
+		return { y.view(backShape).permute(rlist).contiguous() };
+	}
+
+	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+		assert(matrixes.size() == 1);
+		const Tensor& grad = *matrixes[0];
+		assert(grad.dim(1) == config.C);
+		std::vector<int> list(grad.rank());
+		std::iota(list.begin(), list.end(), 0);
+		for (int i = 1; i < grad.rank() - 1; i++) {
+			list[i]++;
+		}
+		list[grad.rank() - 1] = 1;
+		int M = grad.size() / grad.dim(1);
+		auto t = grad.permute(list);
+		auto grad_ = t.reshape({ M, config.C });
+		const size_t K = 128;
+		db = grad_.sumCols();
+		dW = (grad_ * xhat).sumCols();
+		Tensor dxhat = grad_ * gamma; // (M, C) * (1, C)
+		Tensor dxhat_mean(1, config.C);
+		launchSumOneDim(dxhat.data(), dxhat_mean.data(), M, config.C, (float)1 / M, K);
+		Tensor dxhat_xhat_mean(1, config.C);
+		launchSumElementwiseMulOneDim(xhat.data(), dxhat.data(), dxhat_xhat_mean.data(), M, config.C,
+			(float)1 / M, K);
+		Tensor dx(M, config.C);
+		launchBNBackward(grad_.data(), gamma.data(), xhat.data(), sigma.data(), dxhat_mean.data(),
+			dxhat_xhat_mean.data(), dx.data(), config.epsilon, M, config.C, K);
+		const auto gshape = t.shape();
+		std::vector<int> N__Cshape(gshape.begin(), gshape.begin() + t.rank()); // array -> vector
+		std::vector<int> rlist(grad.rank());
+		std::iota(rlist.begin(), rlist.end(), -1);
+		rlist[0] = 0; rlist[1] = grad.rank() - 1;
+		dx = dx.view(N__Cshape).permute(rlist).contiguous();
+		return { dx };
+	}
+
+private:
+	BatchNormConfig config;
+	Tensor gamma, beta;
+	Tensor dW, mW, vW, db, mb, vb;
+	Tensor running_miu, running_sigma;
+	Tensor xhat, sigma;
+};
+
 class ReLUOp : public Operator
 {
 public:
 	ReLUOp() {}
 	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
 		const Tensor& x = *matrixes[0];
 		forwardCache = Tensor::relu(x);
@@ -156,7 +265,7 @@ public:
 	}
 	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
 		const Tensor& x = *matrixes[0];
 		if (x.rank() != 4)
@@ -199,7 +308,7 @@ public:
 	virtual ~FlattenOperator() {}
 	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
 		const Tensor& x = *matrixes[0];
 		shape = x.shape();
@@ -231,7 +340,7 @@ public:
 	virtual ~AddOp() {}
 	virtual QVector<QVector<Tensor*>> getParams() override { return {}; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 2);
 		const Tensor& x1 = *matrixes[0];
 		const Tensor& x2 = *matrixes[1];

@@ -136,81 +136,229 @@
 //
 
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift);
+bool randomBoolInt(int true_prob = 5000);
+void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double filpProbability);
+void cutout(Tensor& batch, size_t C, size_t H, size_t W, int L);
+void dataAugmentation(Tensor& batch, size_t C, size_t H, size_t W, 
+    int maxShift, double filpProbability, int L);
 
 class CifarVGGModel : public Model
 {
 public:
     CifarVGGModel() {
-        // Stage 1: 32x32 (提取浅层特征)
-        addConv2D("c1", 32, 32, 3, 32, 3, 1, 1);
-        addReLU("r1");
+        //addConv2D("c1", 32, 32, 3, 32, 3, 1, 1);
+        //addReLU("r1");
 
-        addConv2D("c2", 32, 32, 32, 32, 3, 1, 1);
-        addReLU("r2");
-        addConv2D("c3", 32, 32, 32, 32, 3, 1, 1);
-        addAdd("add1"); // c3_out + c1_out
-        addReLU("r3");
+        //addConv2D("c2", 32, 32, 32, 32, 3, 1, 1);
+        //addReLU("r2");
+        //addConv2D("c3", 32, 32, 32, 32, 3, 1, 1);
+        //addAdd("add1"); // c3_out + c1_out
+        //addReLU("r3");
 
-        // Stage 2: 16x16 (降采样，通道翻倍)
-        addConv2D("c4", 32, 32, 32, 64, 3, 2, 1);
-        addReLU("r4");
-        addConv2D("c5", 16, 16, 64, 64, 3, 1, 1);
-        addConv2D("c6", 32, 32, 32, 64, 1, 2, 0); // 1x1 卷积用于捷径对齐
-        addAdd("add2"); // c5_out + c6_out
-        addReLU("r5");
+        //addConv2D("c4", 32, 32, 32, 64, 3, 2, 1);
+        //addReLU("r4");
+        //addConv2D("c5", 16, 16, 64, 64, 3, 1, 1);
+        //addConv2D("c6", 32, 32, 32, 64, 1, 2, 0);
+        //addAdd("add2");
+        //addReLU("r5");
 
-        // Stage 3: 8x8 (继续降采样，加深网络)
-        addConv2D("c7", 16, 16, 64, 128, 3, 2, 1);
-        addReLU("r6");
-        addConv2D("c8", 8, 8, 128, 128, 3, 1, 1);
-        addConv2D("c9", 16, 16, 64, 128, 1, 2, 0); // 1x1 卷积用于捷径对齐
-        addAdd("add3"); // c8_out + c9_out
-        addReLU("r7");
+        //addConv2D("c7", 16, 16, 64, 128, 3, 2, 1);
+        //addReLU("r6");
+        //addConv2D("c8", 8, 8, 128, 128, 3, 1, 1);
+        //addConv2D("c9", 16, 16, 64, 128, 1, 2, 0);
+        //addAdd("add3");
+        //addReLU("r7");
 
-        // Head: 保留空间信息，不要直接干到 1x1
-        addMaxPool2D("maxpool", 8, 8, 128, 2, 2); // 从 8x8 池化到 4x4，保留空间细节
-        addFlatten("flat"); // 输出 128 * 4 * 4 = 2048 维
+        //addMaxPool2D("maxpool", 8, 8, 128, 2, 2);
+        //addFlatten("flat");
 
-        // 加一个隐藏层，最后映射到 10 类
-        addLinear("l1", 2048, 128);
-        addReLU("r8");
-        addLinear("l2", 128, 10);
+        //addLinear("l1", 2048, 128);
+        //addReLU("r8");
+        //addLinear("l2", 128, 10);
+
+// ================= Stem (32x32) =================
+        addConv2D("conv1", 32, 32, 3, 16, 3, 1, 1);
+        addBatchNorm("bn1", 16, 0.1f, 1e-5f);
+        addReLU("relu1");
+
+        // ================= Stage 1 (32x32, 16通道) =================
+        for (int i = 1; i <= 3; ++i) {
+            QString p = QString("s1_b%1_").arg(i);
+            addConv2D(p + "c1", 32, 32, 16, 16, 3, 1, 1);
+            addBatchNorm(p + "bn1", 16, 0.1f, 1e-5f);
+            addReLU(p + "r1");
+            addConv2D(p + "c2", 32, 32, 16, 16, 3, 1, 1);
+            addBatchNorm(p + "bn2", 16, 0.1f, 1e-5f);
+            addAdd(p + "add");
+            addReLU(p + "r2");
+        }
+
+        // ================= Stage 2 (16x16, 32通道) =================
+        for (int i = 1; i <= 3; ++i) {
+            QString p = QString("s2_b%1_").arg(i);
+            if (i == 1) {
+                // 降采样 Block
+                addConv2D(p + "c1", 32, 32, 16, 32, 3, 2, 1);
+                addBatchNorm(p + "bn1", 32, 0.1f, 1e-5f);
+                addReLU(p + "r1");
+                addConv2D(p + "c2", 16, 16, 32, 32, 3, 1, 1);
+                addBatchNorm(p + "bn2", 32, 0.1f, 1e-5f);
+                // Shortcut
+                addConv2D(p + "sc", 32, 32, 16, 32, 1, 2, 0);
+                addBatchNorm(p + "bn_sc", 32, 0.1f, 1e-5f);
+                addAdd(p + "add");
+                addReLU(p + "r2");
+            }
+            else {
+                // 普通 Block
+                addConv2D(p + "c1", 16, 16, 32, 32, 3, 1, 1);
+                addBatchNorm(p + "bn1", 32, 0.1f, 1e-5f);
+                addReLU(p + "r1");
+                addConv2D(p + "c2", 16, 16, 32, 32, 3, 1, 1);
+                addBatchNorm(p + "bn2", 32, 0.1f, 1e-5f);
+                addAdd(p + "add");
+                addReLU(p + "r2");
+            }
+        }
+
+        // ================= Stage 3 (8x8, 64通道) =================
+        for (int i = 1; i <= 3; ++i) {
+            QString p = QString("s3_b%1_").arg(i);
+            if (i == 1) {
+                // 降采样 Block
+                addConv2D(p + "c1", 16, 16, 32, 64, 3, 2, 1);
+                addBatchNorm(p + "bn1", 64, 0.1f, 1e-5f);
+                addReLU(p + "r1");
+                addConv2D(p + "c2", 8, 8, 64, 64, 3, 1, 1);
+                addBatchNorm(p + "bn2", 64, 0.1f, 1e-5f);
+                // Shortcut
+                addConv2D(p + "sc", 16, 16, 32, 64, 1, 2, 0);
+                addBatchNorm(p + "bn_sc", 64, 0.1f, 1e-5f);
+                addAdd(p + "add");
+                addReLU(p + "r2");
+            }
+            else {
+                // 普通 Block
+                addConv2D(p + "c1", 8, 8, 64, 64, 3, 1, 1);
+                addBatchNorm(p + "bn1", 64, 0.1f, 1e-5f);
+                addReLU(p + "r1");
+                addConv2D(p + "c2", 8, 8, 64, 64, 3, 1, 1);
+                addBatchNorm(p + "bn2", 64, 0.1f, 1e-5f);
+                addAdd(p + "add");
+                addReLU(p + "r2");
+            }
+        }
+
+        // ================= 输出层：改用你现有的 MaxPool =================
+        addMaxPool2D("pool", 8, 8, 64, 8, 8, 0);
+        addFlatten("flatten");
+        addLinear("fc", 64, 10);
     }
 
     virtual void forward() override {
+        //auto x = makeInput("x");
+
+        //// Stage 1
+        //auto c1 = getLayer("c1")->forward(x);
+        //auto r1 = getLayer("r1")->forward(c1);
+        //auto c2 = getLayer("c2")->forward(r1);
+        //auto r2 = getLayer("r2")->forward(c2);
+        //auto c3 = getLayer("c3")->forward(r2);
+        //auto add1 = getLayer("add1")->forward(c3, c1); // 汇合
+        //auto r3 = getLayer("r3")->forward(add1);
+
+        //// Stage 2
+        //auto c4 = getLayer("c4")->forward(r3);
+        //auto r4 = getLayer("r4")->forward(c4);
+        //auto c5 = getLayer("c5")->forward(r4);
+        //auto c6 = getLayer("c6")->forward(r3); // 捷径
+        //auto add2 = getLayer("add2")->forward(c5, c6);
+        //auto r5 = getLayer("r5")->forward(add2);
+
+        //// Stage 3
+        //auto c7 = getLayer("c7")->forward(r5);
+        //auto r6 = getLayer("r6")->forward(c7);
+        //auto c8 = getLayer("c8")->forward(r6);
+        //auto c9 = getLayer("c9")->forward(r5); // 捷径
+        //auto add3 = getLayer("add3")->forward(c8, c9);
+        //auto r7 = getLayer("r7")->forward(add3);
+
+        //// Head
+        //auto pool = getLayer("maxpool")->forward(r7);
+        //auto flat = getLayer("flat")->forward(pool);
+        //auto l1 = getLayer("l1")->forward(flat);
+        //auto r8 = getLayer("r8")->forward(l1);
+        //auto out = getLayer("l2")->forward(r8);
+
+        //addOutput(out, "y");
+
         auto x = makeInput("x");
 
+        // Stem
+        auto c1 = getLayer("conv1")->forward(x);
+        auto b1 = getLayer("bn1")->forward(c1);
+        auto r1 = getLayer("relu1")->forward(b1);
+
+        auto curr = r1;
+
         // Stage 1
-        auto c1 = getLayer("c1")->forward(x);
-        auto r1 = getLayer("r1")->forward(c1);
-        auto c2 = getLayer("c2")->forward(r1);
-        auto r2 = getLayer("r2")->forward(c2);
-        auto c3 = getLayer("c3")->forward(r2);
-        auto add1 = getLayer("add1")->forward(c3, c1); // 汇合
-        auto r3 = getLayer("r3")->forward(add1);
+        for (int i = 1; i <= 3; ++i) {
+            QString p = QString("s1_b%1_").arg(i);
+            auto out_c1 = getLayer(p + "c1")->forward(curr);
+            auto out_b1 = getLayer(p + "bn1")->forward(out_c1);
+            auto out_r1 = getLayer(p + "r1")->forward(out_b1);
+            auto out_c2 = getLayer(p + "c2")->forward(out_r1);
+            auto out_b2 = getLayer(p + "bn2")->forward(out_c2);
+            auto out_add = getLayer(p + "add")->forward(out_b2, curr);
+            curr = getLayer(p + "r2")->forward(out_add);
+        }
 
         // Stage 2
-        auto c4 = getLayer("c4")->forward(r3);
-        auto r4 = getLayer("r4")->forward(c4);
-        auto c5 = getLayer("c5")->forward(r4);
-        auto c6 = getLayer("c6")->forward(r3); // 捷径
-        auto add2 = getLayer("add2")->forward(c5, c6);
-        auto r5 = getLayer("r5")->forward(add2);
+        for (int i = 1; i <= 3; ++i) {
+            QString p = QString("s2_b%1_").arg(i);
+            auto out_c1 = getLayer(p + "c1")->forward(curr);
+            auto out_b1 = getLayer(p + "bn1")->forward(out_c1);
+            auto out_r1 = getLayer(p + "r1")->forward(out_b1);
+            auto out_c2 = getLayer(p + "c2")->forward(out_r1);
+            auto out_b2 = getLayer(p + "bn2")->forward(out_c2);
+
+            if (i == 1) {
+                auto out_sc = getLayer(p + "sc")->forward(curr);
+                auto out_bsc = getLayer(p + "bn_sc")->forward(out_sc);
+                auto out_add = getLayer(p + "add")->forward(out_b2, out_bsc);
+                curr = getLayer(p + "r2")->forward(out_add);
+            }
+            else {
+                auto out_add = getLayer(p + "add")->forward(out_b2, curr);
+                curr = getLayer(p + "r2")->forward(out_add);
+            }
+        }
 
         // Stage 3
-        auto c7 = getLayer("c7")->forward(r5);
-        auto r6 = getLayer("r6")->forward(c7);
-        auto c8 = getLayer("c8")->forward(r6);
-        auto c9 = getLayer("c9")->forward(r5); // 捷径
-        auto add3 = getLayer("add3")->forward(c8, c9);
-        auto r7 = getLayer("r7")->forward(add3);
+        for (int i = 1; i <= 3; ++i) {
+            QString p = QString("s3_b%1_").arg(i);
+            auto out_c1 = getLayer(p + "c1")->forward(curr);
+            auto out_b1 = getLayer(p + "bn1")->forward(out_c1);
+            auto out_r1 = getLayer(p + "r1")->forward(out_b1);
+            auto out_c2 = getLayer(p + "c2")->forward(out_r1);
+            auto out_b2 = getLayer(p + "bn2")->forward(out_c2);
 
-        // Head
-        auto pool = getLayer("maxpool")->forward(r7);
-        auto flat = getLayer("flat")->forward(pool);
-        auto l1 = getLayer("l1")->forward(flat);
-        auto r8 = getLayer("r8")->forward(l1);
-        auto out = getLayer("l2")->forward(r8);
+            if (i == 1) {
+                auto out_sc = getLayer(p + "sc")->forward(curr);
+                auto out_bsc = getLayer(p + "bn_sc")->forward(out_sc);
+                auto out_add = getLayer(p + "add")->forward(out_b2, out_bsc);
+                curr = getLayer(p + "r2")->forward(out_add);
+            }
+            else {
+                auto out_add = getLayer(p + "add")->forward(out_b2, curr);
+                curr = getLayer(p + "r2")->forward(out_add);
+            }
+        }
+
+        // 输出层
+        auto pool = getLayer("pool")->forward(curr);
+        auto flat = getLayer("flatten")->forward(pool);
+        auto out = getLayer("fc")->forward(flat);
 
         addOutput(out, "y");
     }
@@ -220,7 +368,7 @@ public:
         Var epochs("epochs"), patience("patience"), noImprove("noImprove");
         Var max_acc("max_acc"), cur_acc("cur_acc");
         auto initBlock = ast::makeBlock({
-            epochs = 50,
+            epochs = 100,
             patience = 3,
             noImprove = 0,
             max_acc = 0.0f,
@@ -257,7 +405,8 @@ public:
         trainTemplate.on(InsertPoint::after_phase1, observexpoint);
         auto observeX = [=](const RefTable& table) {
             Tensor batch_x = table["x"].get<Tensor>();
-            augmentShift(batch_x, 3, 32, 32, 3);
+            //augmentShift(batch_x, 3, 32, 32, 3);
+            dataAugmentation(batch_x, 3, 32, 32, 3, 0.5, 16);
             table["x"].set(batch_x);
         };
         builder.addObserveFunc("observe_x", observeX);
@@ -348,6 +497,7 @@ public:
         builder.addStage(trainTemplate);
 
         QVector<APointer> testStmts;
+        testStmts.append(FlowBuilder::makeSetIsTrain(false));
         testStmts.append(FlowBuilder::makeResetTestBatch());
         testStmts.append(FlowBuilder::makeNextTestBatch());
         Var correct_test("correct_test_cnt"), total_test("batch_test_cnt");
@@ -435,4 +585,47 @@ void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift)
     launchShiftImg(batch.data_gpu(), out.data_gpu(), N, C, H, W, random_values, maxShift);
     cudaFreeAsync_throw(random_values);
     batch = out;
+}
+
+bool randomBoolInt(int true_prob)
+{
+    static std::mt19937 rng(42);
+    static std::uniform_int_distribution<int> dist(0, 9999);
+    return dist(rng) < true_prob;
+}
+
+void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double flipProbability)
+{
+    assert(batch.cols() == C * H * W);
+    const size_t N = batch.rows();
+    bool* isFlip;
+    cudaMallocAsync_throw(&isFlip, sizeof(bool) * N);
+    bool* flip = new bool[N];
+    for (int i = 0; i < N; i++)
+        flip[i] = randomBoolInt(flipProbability * 10000);
+    cudaMemcpyAsync(isFlip, flip, sizeof(bool) * N, cudaMemcpyHostToDevice, getStream());
+    delete[] flip;
+    Tensor out(batch.shape(), batch.rank());
+    launchFlipHorizontally(batch.data(), out.data(), N, C, H, W, isFlip);
+    cudaFreeAsync_throw(isFlip);
+    batch = out;
+    return;
+}
+
+void cutout(Tensor& batch, size_t C, size_t H, size_t W, int L) {
+    assert(batch.cols() == C * H * W);
+    const size_t N = batch.rows();
+    float* random_values;
+    cudaMallocAsync_throw(&random_values, sizeof(float) * N * 2);
+    launchFillUniform(random_values, N * 2);
+    launchCutoutKernel(batch.data_gpu(), N, C, H, W, random_values, L);
+    cudaFreeAsync_throw(random_values);
+}
+
+void dataAugmentation(Tensor& batch, size_t C, size_t H, size_t W, 
+    int maxShift, double flipProbability, int L)
+{
+    augmentShift(batch, C, H, W, maxShift);
+    FlipHorizontally(batch, C, H, W, flipProbability);
+    cutout(batch, C, H, W, L);
 }

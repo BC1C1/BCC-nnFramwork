@@ -56,6 +56,7 @@ public:
 	QVector<APointer> updateAllDataset();
 	QVector<APointer> clearAllGrads();
 	static APointer makeObserve(const QString& id, const QVector<Var>& obj);
+	static APointer makeSetIsTrain(bool isTrain);
 
 	TemplateHandle<InsertPoint> makeTrainTemplate();
 	TemplateHandle<InsertPoint> makePridictTemplate();

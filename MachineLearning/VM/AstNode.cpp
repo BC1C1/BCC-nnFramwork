@@ -90,7 +90,7 @@ QJsonObject OperatorCallANode::toJson() const
 	return ret;
 }
 
-OperatorDefineANode::OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData)
+OperatorDefineANode::OperatorDefineANode(const QString& opName, const QString& userName, QVariantHash&& configData)
 	: ANode(ANodeType::OperatorDefine), opName(opName), 
 	userName(userName), 
 	configData(std::move(configData))
@@ -455,3 +455,10 @@ QVector<APointer> IfANode::expand()
 	return { makeShared<IfANode>(condition, b, elseExpanded) };
 }
 
+QJsonObject BoolANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Bool";
+	ret["value"] = value ? "True" : "False";
+	return ret;
+}

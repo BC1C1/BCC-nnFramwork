@@ -90,6 +90,9 @@ public:
 	virtual int asInt() const {
 		throw std::runtime_error("the \"asInt\" hasn't been implemented");
 	}
+	virtual bool asBool() const {
+		throw std::runtime_error("the \"asBool\" hasn't been implemented");
+	}
 
 private:
 	MType type;
@@ -136,6 +139,7 @@ public:
 	virtual QVariant getValue() const override { return value; }
 	virtual pointer __ne__(const pointer& right) const override;
 	virtual pointer __and__(const pointer& righ) const override;
+	virtual bool asBool() const override;
 private:
 	bool value;
 };
@@ -165,7 +169,7 @@ public:
 	float* data_gpu() const {
 		return data.data_gpu();
 	}
-	Tensor* matrix_ptr() { return &data; }
+	Tensor* tensor_ptr() { return &data; }
 	virtual Tensor asTensor() const override {
 		return data;
 	}
@@ -231,7 +235,7 @@ private:
 class OperatorObject : public MObject
 {
 public:
-	OperatorObject(const QString& opName, StringIntHash&& configData);
+	OperatorObject(const QString& opName, QVariantHash&& configData);
 	pointer getParams();
 	virtual pointer __forward__(const pointer& list) override;
 	virtual pointer __backward__(const pointer& list) override;

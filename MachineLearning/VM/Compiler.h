@@ -6,6 +6,7 @@ enum class Code {
 	LOAD_INT,			// [] -> [intObject]
 	LOAD_FLOAT,			// [] -> [floatObject]
 	LOAD_STRING,		// [] -> [stringObject]
+	LOAD_BOOL,			// [] -> [boolObject]
 	LOAD_LIST,			// [obj1, obj2, obj3, 3] -> [listObject]
 	LOAD_NONE,			// [] -> [None]
 	LOAD_NAME,			// [] -> [object from environment]
@@ -328,6 +329,11 @@ private:
 		case ANodeType::String: {
 			auto obj = (StringANode*)(expr.get());
 			cache.push_back({ Code::LOAD_STRING, obj->value });
+			break;
+		}
+		case ANodeType::Bool: {
+			auto obj = (BoolANode*)(expr.get());
+			cache.push_back({ Code::LOAD_BOOL, obj->value });
 			break;
 		}
 		default: {

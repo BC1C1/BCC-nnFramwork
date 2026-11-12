@@ -353,7 +353,8 @@ public:
 	Tensor sliceRowsByIndex(size_t* indexes, size_t n) const;
 
 	Tensor operator+(const Tensor& other) const;
-	Tensor operator+=(const Tensor& other);
+	Tensor& operator+=(const Tensor& other);
+	Tensor operator*(const Tensor& other) const;
 	Tensor elementwiseMul(const Tensor& other) const;
 	Tensor matmul(const Tensor& other) const;
 	float* data() const {

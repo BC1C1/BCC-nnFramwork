@@ -7,6 +7,7 @@ QString CodeToQString(Code code)
 	case Code::LOAD_INT:		return QStringLiteral("LOAD_INT");
 	case Code::LOAD_FLOAT:		return QStringLiteral("LOAD_FLOAT");
 	case Code::LOAD_STRING:		return QStringLiteral("LOAD_STRING");
+	case Code::LOAD_BOOL:		return QStringLiteral("LOAD_BOOL");
 	case Code::LOAD_LIST:		return QStringLiteral("LOAD_LIST");
 	case Code::LOAD_NONE:		return QStringLiteral("LOAD_NONE");
 	case Code::LOAD_NAME:		return QStringLiteral("LOAD_NAME");

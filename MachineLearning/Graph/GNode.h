@@ -10,7 +10,7 @@
 
 enum class GNodeType {
 	Variable, 
-	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, FlattenOp, AddOp
+	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, FlattenOp, AddOp, BatchNorm
 };
 
 class GNode : public QEnableSharedFromThis<GNode>
@@ -102,6 +102,16 @@ class AddOpGNode : public GNode
 {
 public:
 	AddOpGNode();
+	virtual void setName(const QString& name) { this->name = name; }
+	virtual QString getName() const override { return name; }
+	QString name;
+};
+
+class BatchNormGNode : public GNode
+{
+public:
+	BatchNormGNode(size_t C, float m, float eps);
+	size_t C; float m, eps;
 	virtual void setName(const QString& name) { this->name = name; }
 	virtual QString getName() const override { return name; }
 	QString name;

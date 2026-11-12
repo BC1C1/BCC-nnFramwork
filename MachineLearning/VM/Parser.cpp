@@ -158,7 +158,7 @@ QVector<APointer> Parser::parseAllDefines() {
 		{
 		case GNodeType::LinearOp: {
 			auto obj = (LinearOperatorNode*)(op.get());
-			StringIntHash configData;
+			QVariantHash configData;
 			configData["I"] = obj->I;
 			configData["O"] = obj->O;
 			QString name = "LinearOperator";
@@ -168,7 +168,7 @@ QVector<APointer> Parser::parseAllDefines() {
 		}
 		case GNodeType::Conv2DOp: {
 			auto obj = (Conv2DOperatorNode*)(op.get());
-			StringIntHash configData;
+			QVariantHash configData;
 			configData["H"] = obj->H;
 			configData["W"] = obj->W;
 			configData["OH"] = obj->OH;
@@ -192,7 +192,7 @@ QVector<APointer> Parser::parseAllDefines() {
 		}
 		case GNodeType::MaxPool2DOp: {
 			auto obj = (MaxPool2DOperatorNode*)(op.get());
-			StringIntHash configData;
+			QVariantHash configData;
 			configData["H"] = obj->H;
 			configData["W"] = obj->W;
 			configData["OH"] = obj->OH;
@@ -217,6 +217,17 @@ QVector<APointer> Parser::parseAllDefines() {
 			auto obj = (AddOpGNode*)(op.get());
 			QString name = "AddOperator";
 			auto d = makeShared<OperatorDefineANode>(name, obj->name);
+			statements.append(d);
+			break;
+		}
+		case GNodeType::BatchNorm: {
+			auto obj = (BatchNormGNode*)(op.get());
+			QString name = "BatchNormOperator";
+			QVariantHash configData;
+			configData["C"] = obj->C;
+			configData["m"] = obj->m;
+			configData["e"] = obj->eps;
+			auto d = makeShared<OperatorDefineANode>(name, obj->name, std::move(configData));
 			statements.append(d);
 			break;
 		}

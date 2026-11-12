@@ -103,6 +103,16 @@ void Model::addAdd(const QString& name)
 	else throw std::runtime_error("layer already exists: " + name.toStdString());
 }
 
+void Model::addBatchNorm(const QString& name, size_t C, float momentum, float eps)
+{
+	auto obj = makeShared<BatchNormGNode>(C, momentum, eps);
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
 GPointer Model::getLayer(const QString& name) {
 	auto iter = layers.find(name);
 	if (iter == layers.end())

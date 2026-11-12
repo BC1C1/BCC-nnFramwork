@@ -13,7 +13,8 @@ Q_DECLARE_METATYPE(StringIntHash)
 enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
-	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock, Float, If
+	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock, Float, If,
+	Bool,
 };
 
 enum class BinaryOp;
@@ -179,6 +180,14 @@ public:
 	QString value;
 };
 
+class BoolANode : public ANode
+{
+public:
+	BoolANode(bool value) : ANode(ANodeType::Bool), value(value) {}
+	virtual QJsonObject toJson() const override;
+	bool value;
+};
+
 class OperatorCallANode : public ANode
 {
 public:
@@ -192,12 +201,12 @@ public:
 class OperatorDefineANode : public ANode
 {
 public:
-	OperatorDefineANode(const QString& opName, const QString& userName, StringIntHash&& configData = StringIntHash());
+	OperatorDefineANode(const QString& opName, const QString& userName, QVariantHash&& configData = QVariantHash());
 	virtual QJsonObject toJson() const override;
 	virtual QVector<APointer> expand() override;
 	QString opName;
 	QString userName;
-	StringIntHash configData;
+	QVariantHash configData;
 };
 
 class ListANode : public ANode {
