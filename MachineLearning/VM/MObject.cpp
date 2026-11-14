@@ -34,6 +34,19 @@ OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData)
 		int padding = configData["padding"].toInt();
 		op = makeShared<MaxPool2DOp>(MaxPool2DOp::MaxPoolConfigData{ H, W, OH, OW, C, K, stride });
 	}
+	else if (opName == "AvgPool2DOperator") {
+		int H = configData["H"].toInt();
+		int W = configData["W"].toInt();
+		int C = configData["C"].toInt();
+		int OH = configData["OH"].toInt();
+		int OW = configData["OW"].toInt();
+		int K = configData["K"].toInt();
+		int stride = configData["stride"].toInt();
+		int padding = configData["padding"].toInt();
+		bool isCountPad = configData["isCount"].toBool();
+		// int C, H, W, OH, OW, ksize, stride, padding; bool isCountPad; 
+		op = makeShared<AvgPool2DOp>(AvgPool2DOp::AvgPool2DConfig{ C, H, W, OH, OW, K, stride, padding, isCountPad });
+	}
 	else if (opName == "FlattenOperator") {
 		op = makeShared<FlattenOperator>();
 	}
@@ -312,7 +325,7 @@ DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset
 	std::shuffle(list.begin(), list.end(), rng);
 	size_t size = sizeof(size_t) * N;
 	cudaMallocAsync_throw(&randomlist, size);
-	cudaMemcpy(randomlist, list.data(), size, cudaMemcpyHostToDevice);
+	cudaMemcpyAsync(randomlist, list.data(), size, cudaMemcpyHostToDevice, getStream());
 }
 
 DatasetObject::~DatasetObject()
@@ -507,8 +520,15 @@ pointer StringObject::__eq__(const pointer& r) const
 	return makeShared<BoolObject>(cond);
 }
 
+QString StringObject::asString() const
+{
+	return value;
+}
+
 pointer IntObject::__add__(const pointer& right) const
 {
+	if (right->getType() == MType::Float)
+		return makeShared<FloatObject>(value + right->asDouble());
 	return makeShared<IntObject>(value + right->asInt());
 }
 
@@ -520,6 +540,25 @@ pointer IntObject::__ne__(const pointer& right) const
 pointer IntObject::__gt__(const pointer& right) const
 {
 	return makeShared<BoolObject>(asDouble() > right->asDouble());
+}
+
+pointer IntObject::__le__(const pointer& right) const
+{
+	return makeShared<BoolObject>(asDouble() <= right->asDouble());
+}
+
+pointer IntObject::__sub__(const pointer& right) const
+{
+	if (right->getType() == MType::Float)
+		return makeShared<FloatObject>(value - right->asDouble());
+	return makeShared<IntObject>(value - right->asInt());
+}
+
+pointer IntObject::__div__(const pointer& right) const
+{
+	auto rightValue = right->asDouble();
+	if (rightValue == 0) throw std::runtime_error("Zero can't be the divisor");
+	return makeShared<FloatObject>(value / rightValue);
 }
 
 int IntObject::asInt() const
@@ -558,6 +597,23 @@ pointer FloatObject::__gt__(const pointer& right) const
 	return makeShared<BoolObject>(asDouble() > right->asDouble());
 }
 
+pointer FloatObject::__le__(const pointer& right) const
+{
+	return makeShared<BoolObject>(value <= right->asDouble());
+}
+
+pointer FloatObject::__sub__(const pointer& right) const
+{
+	return makeShared<FloatObject>(value - right->asDouble());
+}
+
+pointer FloatObject::__div__(const pointer& right) const
+{
+	auto rightValue = right->asDouble();
+	if (rightValue == 0) throw std::runtime_error("Zero can't be the divisor");
+	return makeShared<FloatObject>(value / rightValue);
+}
+
 double FloatObject::asDouble() const
 {
 	return value;
@@ -566,4 +622,24 @@ double FloatObject::asDouble() const
 int FloatObject::asInt() const
 {
 	return (int)value;
+}
+
+pointer NativeFunctionObject::__call__(const pointer& listobj, const pointer& envir) const
+{
+	// this->listobj里是形参表, 这里简单实现, 检查size拉倒
+	assert(envir->getType() == MType::Environment);
+	auto environment = (Environment*)(envir.get());
+	assert(this->listobj->getType() == MType::List);
+	assert(listobj->getType() == MType::List);
+	auto flistobj = (ListObject*)(this->listobj.get());
+	auto tlistobj = (ListObject*)(listobj.get());
+	auto& flist = flistobj->getData();
+	auto& tlist = tlistobj->getData();
+	if (flist.size() != tlist.size())
+		throw std::runtime_error("Parameter mismatch");
+	for (size_t i = 0; i < flist.size(); i++) {
+		QString name = flist[i]->asString();
+		environment->assignHere(name, tlist[i]);
+	}
+	return nullptr;
 }

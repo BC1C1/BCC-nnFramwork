@@ -462,3 +462,17 @@ QJsonObject BoolANode::toJson() const
 	ret["value"] = value ? "True" : "False";
 	return ret;
 }
+
+QJsonObject CallANode::toJson() const
+{
+	QJsonObject ret;
+	ret["type"] = "Call";
+	ret["caller"] = caller->toJson();
+	ret["params"] = params->toJson();
+	return ret;
+}
+
+QVector<APointer> CallANode::expand()
+{
+	return { sharedFromThis() };
+}

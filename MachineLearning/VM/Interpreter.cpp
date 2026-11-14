@@ -3,12 +3,14 @@
 using pointer = MObject::pointer;
 
 Interpreter::Interpreter() {
-	envir = makeShared<Environment>();
-	envir->assignHere("!isTrain", makeShared<BoolObject>(true));
+	pushCallFrame(makeShared<Environment>(), makeShared<CodeObject>());
+	currEnvir()->assignHere("!isTrain", makeShared<BoolObject>(true));
+	registerAllBuiltin();
 }
 
-void Interpreter::setCode(const QVector<Instruction>& codes) {
-	this->codes = codes;
+void Interpreter::setCode(const QVector<Instruction>& codes)
+{
+	currCodes() = codes;
 }
 
 void Interpreter::setObserveFunction(const QHash<QString, ObserveFunction>& funcs) {
@@ -24,7 +26,7 @@ void Interpreter::setDataSet(const QHash<QString, Tensor>& dataSet, size_t valid
 	} // 这里做，保持DictObject本身运行时对象的性质
 	auto dataobj = makeShared<DictObject>(std::move(data));
 	auto datasetobj = makeShared<DatasetObject>(validsize, batchsize, dataobj);
-	envir->assignHere("!dataset", datasetobj);
+	currEnvir()->assignHere("!dataset", datasetobj);
 	QHash<pointer, pointer> data1;
 	for (auto iter = testset.begin(); iter != testset.end(); ++iter) {
 		auto stringobj = makeShared<StringObject>(iter.key());
@@ -34,14 +36,14 @@ void Interpreter::setDataSet(const QHash<QString, Tensor>& dataSet, size_t valid
 	auto dataobj1 = makeShared<DictObject>(std::move(data1));
 	auto datasetobj1 = makeShared<DatasetObject>(validsize, batchsize, dataobj1);
 	datasetobj1->asTest();
-	envir->assignHere("!testdataset", datasetobj1);
+	currEnvir()->assignHere("!testdataset", datasetobj1);
 }
 
 void Interpreter::run() {
 	while (true) {
 		bool isGo = true;
-		auto currCodeType = codes[PC].code;
-		auto& operand = codes[PC].operand;
+		auto currCodeType = currCodes()[PC].code;
+		auto& operand = currCodes()[PC].operand;
 		switch (currCodeType)
 		{
 		case Code::LOAD_INT:			execute_load_int(operand);				break;
@@ -74,9 +76,13 @@ void Interpreter::run() {
 		case Code::AND:					execute_and();							break;
 		case Code::ADD:					execute_add();							break;
 		case Code::MUL:					execute_mul();							break;
+		case Code::LE:					execute_le();							break;
+		case Code::DIV:					execute_div();							break;
+		case Code::SUB:					execute_sub();							break;
+		case Code::CALL:				execute_call(isGo);						break;
 		case Code::HALT:				execute_halt();							return;
 		default:
-			throw;
+			throw std::runtime_error("UNKNOWN CODE WHILE RUNNING");
 		}
 		if (isGo)
 			PC++;
@@ -126,7 +132,7 @@ void Interpreter::execute_load_none() {
 
 void Interpreter::execute_load_name(QVariant& operand) {
 	QString name = operand.toString();
-	auto obj = envir->getObject(name);
+	auto obj = currEnvir()->getObject(name);
 	pushValue(obj);
 }
 
@@ -146,7 +152,7 @@ void Interpreter::execute_load_index() {
 void Interpreter::execute_store_var(QVariant& operand) {
 	QString name = operand.toString();
 	auto obj = popValue();
-	envir->assignHere(name, obj);
+	currEnvir()->assignHere(name, obj);
 }
 
 void Interpreter::execute_store_attr(QVariant& operand)
@@ -159,13 +165,13 @@ void Interpreter::execute_store_attr(QVariant& operand)
 
 void Interpreter::execute_init_or_accumulate(QVariant& operand) {
 	QString name = operand.toString();
-	auto ret = envir->find(name);
+	auto ret = currEnvir()->find(name);
 	if (ret) {
-		auto obj = envir->getObject(name);
+		auto obj = currEnvir()->getObject(name);
 		obj->__iadd__(popValue());
 	}
 	else {
-		envir->assignHere(name, valueStack.pop());
+		currEnvir()->assignHere(name, valueStack.pop());
 	}
 }
 
@@ -186,14 +192,14 @@ void Interpreter::execute_jump_if_false(QVariant& operand, bool& isGo) {
 void Interpreter::execute_make_while() {
 	auto endPC = popValue()->getValue().toInt();
 	auto beginPC = popValue()->getValue().toInt();
-	auto whileFrame = makeShared<FrameObject>(FrameObject::FrameType::WHILE);
+	auto whileFrame = makeShared<BlockFrameObject>(BlockFrameObject::FrameType::WHILE);
 	whileFrame->setBeginAndEndPC(beginPC, endPC);
-	pushFrame(whileFrame);
+	pushBlockFrame(whileFrame);
 }
 
 void Interpreter::execute_while_end() {
-	auto frame = popFrame();
-	assert(frame->getFrameType() == FrameObject::FrameType::WHILE);
+	auto frame = popBlockFrame();
+	assert(frame->getFrameType() == BlockFrameObject::FrameType::WHILE);
 }
 
 void Interpreter::execute_unpack(QVariant& operand) {
@@ -209,7 +215,7 @@ void Interpreter::execute_unpack(QVariant& operand) {
 }
 
 void Interpreter::execute_to_undefine(QVariant& operand) {
-	envir->deleteVar(operand.toString());
+	currEnvir()->deleteVar(operand.toString());
 }
 
 void Interpreter::execute_observe(QVariant& operand) {
@@ -221,7 +227,7 @@ void Interpreter::execute_observe(QVariant& operand) {
 		throw std::runtime_error("no observe function");
 	RefTable ret;
 	for (const auto& name : operand.toStringList()) {
-		ret.insert(name, { name, envir });
+		ret.insert(name, { name, currEnvir() });
 	}
 	iter.value()(ret);
 }
@@ -263,6 +269,44 @@ void Interpreter::execute_mul()
 	pushValue(result);
 }
 
+void Interpreter::execute_le()
+{
+	auto right = popValue();
+	auto left = popValue();
+	auto result = left->__le__(right);
+	pushValue(result);
+}
+
+void Interpreter::execute_div()
+{
+	auto right = popValue();
+	auto left = popValue();
+	auto result = left->__div__(right);
+	pushValue(result);
+}
+
+void Interpreter::execute_sub()
+{
+	auto right = popValue();
+	auto left = popValue();
+	auto result = left->__sub__(right);
+	pushValue(result);
+}
+
+void Interpreter::execute_call(bool& isGO)
+{
+	auto params = popValue();
+	auto caller = popValue();
+	assert(caller->getType() == MType::NativeFunction);
+	auto callerobj = (NativeFunctionObject*)(caller.get());
+	if (callerobj->isBuiltin == false)
+		throw std::runtime_error("not implemented");
+	auto newEnvir = makeShared<Environment>(currEnvir());
+	caller->__call__(params, newEnvir);
+	auto& cfunc = callerobj->cfunc;
+	pushValue(cfunc(params, newEnvir));
+}
+
 void Interpreter::execute_create_loss() {
 	auto lossNameObj = popValue();
 	auto outputnameObj = popValue();
@@ -285,7 +329,7 @@ void Interpreter::execute_create_optimizer(QVariant& operand) {
 	auto optimizerName = popValue();
 	auto obj = makeShared<OptimizerObject>(optimizerName->getValue().toString());
 	for (const auto& name : operand.toStringList()) {
-		auto op = envir->getObject(name);
+		auto op = currEnvir()->getObject(name);
 		obj->addLayer(op);
 	}
 	pushValue(obj);
@@ -296,15 +340,10 @@ void Interpreter::execute_forward(QVariant& operand) {
 	auto paramlist = popValue();
 	assert(paramlist->getType() == MType::List);
 	auto obj = (ListObject*)(paramlist.get());
-	auto isTrain = envir->getObject("!isTrain");
+	auto isTrain = currEnvir()->getObject("!isTrain");
 	obj->getData().append(isTrain);
 	auto result = opObj->__forward__(paramlist);
 	pushValue(result);
-	//assert(result->getType() == MType::List);
-	//auto& elements = ((ListObject*)(result.get()))->getData();
-	//for (auto ele : elements) {
-	//	pushValue(ele);
-	//}
 }
 
 void Interpreter::execute_update() {
@@ -317,28 +356,63 @@ void Interpreter::execute_backward(QVariant& operand) {
 	auto paramlist = popValue();
 	auto result = opObj->__backward__(paramlist);
 	pushValue(result);
-	//assert(result->getType() == MType::List);
-	//auto& elements = ((ListObject*)(result.get()))->getData();
-	//for (auto ele : elements) {
-	//	pushValue(ele);
-	//}
 }
 
 void Interpreter::execute_halt() {
 	PC = 0;
 }
 
+// clear 是为了恢复到初始状态
 void Interpreter::clear() {
 	PC = 0;
-	codes.clear();
+	// 原来是code.clear，但是下一次调用的时候会setCode，于是会被覆盖成新的code
 	valueStack.clear();
-	frameStack.clear();
+	blockFrameStack.clear();
 }
 
 pointer Interpreter::popValue() { return valueStack.pop(); }
 
 void Interpreter::pushValue(pointer obj) { valueStack.push(obj); }
 
-QSharedPointer<FrameObject> Interpreter::popFrame() { return frameStack.pop(); }
+QSharedPointer<BlockFrameObject> Interpreter::popBlockFrame() { return blockFrameStack.pop(); }
 
-void Interpreter::pushFrame(QSharedPointer<FrameObject> frame) { frameStack.push(frame); }
+void Interpreter::pushBlockFrame(QSharedPointer<BlockFrameObject> frame) { blockFrameStack.push(frame); }
+
+QSharedPointer<Environment> Interpreter::currEnvir()
+{
+	return callFrameStack.top()->environment;
+}
+
+QVector<Instruction>& Interpreter::currCodes()
+{
+	return **(callFrameStack.top()->codes);
+}
+
+void Interpreter::pushCallFrame(QSharedPointer<Environment> newEnvir, QSharedPointer<CodeObject> newCodes)
+{
+	callFrameStack.push(makeShared<CallFrameObject>(newEnvir, newCodes));
+}
+
+QSharedPointer<CallFrameObject> Interpreter::popCallFrame()
+{
+	return callFrameStack.pop();
+}
+
+void Interpreter::registerAllBuiltin()
+{
+	registerCos();
+}
+
+void Interpreter::registerCos()
+{
+	auto param = makeShared<ListObject>(QVector<pointer>{ makeShared<StringObject>("x") });
+	auto func = makeShared<NativeFunctionObject>("cos", param, nullptr, true, nullptr);
+	currEnvir()->assignHere("cos", func);
+	auto ptr = [](const pointer& params, const pointer& environment) -> pointer {
+		assert(environment->getType() == MType::Environment);
+		auto env = (Environment*)(environment.get());
+		auto value = env->getObject("x")->asDouble();
+		return makeShared<FloatObject>(cos(value));
+		};
+	func->cfunc = ptr;
+}

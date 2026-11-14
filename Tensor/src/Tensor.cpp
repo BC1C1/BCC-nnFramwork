@@ -273,7 +273,7 @@ Tensor Tensor::sliceRowsByIndex(const std::vector<size_t>& indexes) const
         if (n == 0) return ret;
         size_t* indexes_;
         cudaMallocAsync_throw(&indexes_, sizeof(size_t) * n);
-        cudaMemcpy(indexes_, indexes.data(), sizeof(size_t) * n, cudaMemcpyHostToDevice);
+        cudaMemcpyAsync(indexes_, indexes.data(), sizeof(size_t) * n, cudaMemcpyHostToDevice, getStream());
         launchSliceRowsByIndex(data(), ret.data(), M, c, n, indexes_);
         cudaFreeAsync_throw(indexes_);
         return ret;

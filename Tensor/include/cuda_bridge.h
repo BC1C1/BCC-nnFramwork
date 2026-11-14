@@ -76,10 +76,12 @@ extern "C" {
 		size_t N, size_t OH, size_t OW, size_t I, size_t O, size_t K);
 	void launchConv2DBackwardReshape(float* grad, float* dP,
 		size_t N, size_t O, size_t OH, size_t OW);
+	void launchAvgPool2DBackward(const float* grad, float* out, size_t N, size_t C, size_t H, size_t W,
+		size_t ksize, size_t stride, size_t padding, bool isCountPadding);
 	void launchMaxPool2DForward(float* x, float* out, size_t N, size_t C, size_t H, size_t W,
 		size_t ksize, size_t stride, size_t* maxIndex);
-	void launchAvgPool2DForward(float* x, float* out, size_t N, size_t C, size_t H, size_t W,
-		size_t ksize, size_t stride);
+	void launchAvgPool2DForward(const float* x, float* out, size_t N, size_t C, size_t H, size_t W,
+		size_t ksize, size_t stride, size_t padding, bool isCountPadding);
 	void launchMaxPool2DBackward(float* grad, float* dX, size_t N, size_t C, size_t H, size_t W,
 		size_t ksize, size_t stride, size_t* maxIndex);
 	// kernel for lossfunction

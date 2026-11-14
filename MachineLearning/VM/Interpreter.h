@@ -8,18 +8,20 @@
 
 //enum class Code {
 //	LOAD_INT,			// [] -> [intObject]
+//	LOAD_FLOAT,			// [] -> [floatObject]
 //	LOAD_STRING,		// [] -> [stringObject]
+//	LOAD_BOOL,			// [] -> [boolObject]
 //	LOAD_LIST,			// [obj1, obj2, obj3, 3] -> [listObject]
 //	LOAD_NONE,			// [] -> [None]
 //	LOAD_NAME,			// [] -> [object from environment]
 //	LOAD_ATTR,			// [obj] -> [attribute_of_obj]
 //	LOAD_INDEX,			// [expression, caller] -> [obj]
 //	STORE_VAR,			// [obj] -> []
+//	STORE_ATTR,			// [obj, caller] -> [] operand = attribute name
 //	CREATE_OP,			// [stringObject] -> [operatorObject]
 //	FORWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
 //	BACKWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
 //	UPDATE,				// [optimizerObject] -> []
-//	ADD,				// [obj1, obj2] -> [obj_ret]
 //	INITORACCUMULATE,	// if operand is in environment, add in place, else assign. [obj] -> []
 //	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> [lossObj]
 //	CREATE_OPTIMIZER,	// [strobj(optimizername)] -> [optimizerObj]
@@ -29,13 +31,18 @@
 //	WHILE_END,			// frameStack: [frameObj(while)] -> []
 //	UNPACK,				// [listObj(obj1, obj2)] -> [obj1, obj2]
 //	TOUNDEFINE,			// [] -> [] undefine in envir
-//	OBSERVE,			// [] -> [] operand is string list, from observe astnode, as statement not expression
+//	OBSERVE,			// [str(id)] -> [] operand is string list, from observe astnode, as statement not expression
 //	// binary op		// [left, right] -> [result]
-//	NE,
+//	ADD,				// [obj1, obj2] -> [obj_ret]
+//	NE, SUB,
+//	LT, LE, DIV,
+//	GT,
 //	AND,
+//	MUL,
 //
 //	HALT
 //};
+
 class Interpreter
 {
 public:
@@ -50,7 +57,6 @@ public:
 	void run();
 private:
 	int PC = 0;
-
 private:
 	void execute_load_int(QVariant& operand);
 	void execute_load_float(QVariant& operand);
@@ -76,6 +82,10 @@ private:
 	void execute_and();
 	void execute_add();
 	void execute_mul();
+	void execute_le();
+	void execute_div();
+	void execute_sub();
+	void execute_call(bool& isGO);
 	void execute_create_loss();
 	void execute_create_op(QVariant& operand);
 	void execute_create_optimizer(QVariant& operand);
@@ -88,13 +98,22 @@ public:
 private:
 	pointer popValue();
 	void pushValue(pointer obj);
-	QSharedPointer<FrameObject> popFrame();
-	void pushFrame(QSharedPointer<FrameObject> frame);
+	QSharedPointer<BlockFrameObject> popBlockFrame();
+	void pushBlockFrame(QSharedPointer<BlockFrameObject> frame);
+	QSharedPointer<Environment> currEnvir();
+	QVector<Instruction>& currCodes();
+	void pushCallFrame(QSharedPointer<Environment> newEnvir, QSharedPointer<CodeObject> newCodes);
+	QSharedPointer<CallFrameObject> popCallFrame();
 private:
-	QVector<Instruction> codes;
+	void registerAllBuiltin();
+	void registerCos();
+private:
+	//QVector<Instruction> codes;
+	// QSharedPointer<CodeObject> codes;
 	QStack<pointer> valueStack;
-	QSharedPointer<Environment> envir;
-	QStack<QSharedPointer<FrameObject>> frameStack;
+	// QSharedPointer<Environment> envir;
+	QStack<QSharedPointer<CallFrameObject>> callFrameStack;
+	QStack<QSharedPointer<BlockFrameObject>> blockFrameStack;
 	QHash<QString, ObserveFunction> observeFunctionTable;
 };
 

@@ -7,6 +7,18 @@
 // if is in place, result will fill to first operand
 // the operands only include matrices
 
+// utils, maybe can in cuda_utils.h
+__device__ __forceinline__ long fdiv_floor(long a, long b) {
+	// b > 0，返回 floor(a/b)
+	long q = a / b;
+	if (a % b != 0 && a < 0) --q;
+	return q;
+}
+__device__ __forceinline__ long cdiv(long a, long b) {
+	// b > 0，返回 ceil(a/b)
+	return -fdiv_floor(-a, b);
+}
+
 // gather kernel
 __global__ void gatherKernel(const float* __restrict__ src, float* __restrict__ dst, size_t offset, int rank,
 	std::array<int, 8> shape, std::array<int, 8> stride, size_t numel) {
@@ -763,7 +775,7 @@ extern "C" void launchFillNormal(float* dst, size_t n, float mean, float scale) 
 			tmp_cap = need;
 		}
 		curandGenerateNormal(gen, tmp, need, mean, scale);
-		cudaMemcpy(dst, tmp, n * sizeof(float), cudaMemcpyDeviceToDevice);
+		cudaMemcpyAsync(dst, tmp, n * sizeof(float), cudaMemcpyDeviceToDevice, getStream());
 	}
 }
 
@@ -1324,41 +1336,192 @@ extern "C" void launchConv2DBackwardReshape(float* grad, float* dP,
 	conv2DBackwardReshapeKernel << <blocks, threads, 0, getStream() >> > (grad, dP, N, O, OH, OW);
 }
 
-__global__ void avgPool2DForwardKernel(float* __restrict__ x, float* __restrict__ out,
+__global__ void avgPool2DForwardCountPadKernel(
+	const float* __restrict__ x, float* __restrict__ out,
 	size_t N, size_t C, size_t H, size_t W,
-	size_t ksize, size_t stride, size_t OH, size_t OW, float one_over_k_2) {
-	// x is (N, (C, H, W)) 
+	size_t ksize, size_t stride, size_t OH, size_t OW,
+	size_t padding, float one_over_k_2)
+{
 	unsigned int n = blockIdx.z * blockDim.z + threadIdx.z;
 	unsigned int c = blockIdx.y * blockDim.y + threadIdx.y;
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
 	if (n >= N || c >= C || i >= OH * OW) return;
 	size_t oh = i / OW;
 	size_t ow = i % OW;
-	size_t headh = oh * stride;
-	size_t headw = ow * stride;
-	float mvalue = 0;
-	for (size_t h = 0; h < ksize; h++) {
-		for (size_t w = 0; w < ksize; w++) {
-			size_t curh = headh + h;
-			size_t curw = headw + w;
-			size_t idx = curw + curh * W + c * H * W + n * H * W * C;
-			mvalue += x[idx];
+	const long headh = (long)oh * (long)stride - (long)padding;
+	const long headw = (long)ow * (long)stride - (long)padding;
+	const size_t base = (size_t)n * C * H * W + (size_t)c * H * W;
+	float mvalue = 0.0f;
+	for (size_t h = 0; h < ksize; ++h) {
+		long curh = headh + (long)h;
+		if (curh < 0 || curh >= (long)H) continue;
+		for (size_t w = 0; w < ksize; ++w) {
+			long curw = headw + (long)w;
+			if (curw < 0 || curw >= (long)W) continue;
+			mvalue += x[base + (size_t)curh * W + (size_t)curw];
 		}
 	}
-	out[ow + oh * OW + c * OH * OW + n * OH * OW * C] = mvalue * one_over_k_2;
+	out[(size_t)n * C * OH * OW + (size_t)c * OH * OW + oh * OW + ow]
+		= mvalue * one_over_k_2;
 }
 
-extern "C" void launchAvgPool2DForward(float* x, float* out, size_t N, size_t C, size_t H, size_t W,
-	size_t ksize, size_t stride) {
+__global__ void avgPool2DForwardNotCountPadKernel(
+	const float* __restrict__ x, float* __restrict__ out,
+	size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride, size_t OH, size_t OW,
+	size_t padding)
+{
+	unsigned int n = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int c = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (n >= N || c >= C || i >= OH * OW) return;
+	size_t oh = i / OW;
+	size_t ow = i % OW;
+	const long headh = (long)oh * (long)stride - (long)padding;
+	const long headw = (long)ow * (long)stride - (long)padding;
+	const size_t base = (size_t)n * C * H * W + (size_t)c * H * W;
+	float mvalue = 0.0f;
+	int cnt = 0;
+	for (size_t h = 0; h < ksize; ++h) {
+		long curh = headh + (long)h;
+		if (curh < 0 || curh >= (long)H) continue;
+		for (size_t w = 0; w < ksize; ++w) {
+			long curw = headw + (long)w;
+			if (curw < 0 || curw >= (long)W) continue;
+			mvalue += x[base + (size_t)curh * W + (size_t)curw];
+			++cnt;
+		}
+	}
+	out[(size_t)n * C * OH * OW + (size_t)c * OH * OW + oh * OW + ow]
+		= mvalue / cnt;
+}
+
+extern "C" void launchAvgPool2DForward(const float* x, float* out, size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride, size_t padding, bool isCountPadding) {
 	auto threads = dim3{ 32, 2, 4 };
-	size_t OH = (H - ksize) / stride + 1;
-	size_t OW = (W - ksize) / stride + 1;
+	size_t OH = (H - ksize + 2 * padding) / stride + 1;
+	size_t OW = (W - ksize + 2 * padding) / stride + 1;
 	unsigned int dx = static_cast<unsigned int>((threads.x + OH * OW - 1) / threads.x);
 	unsigned int dy = static_cast<unsigned int>((threads.y + C - 1) / threads.y);
 	unsigned int dz = static_cast<unsigned int>((threads.z + N - 1) / threads.z);
 	dim3 blocks = { dx, dy, dz };
-	avgPool2DForwardKernel << <blocks, threads, 0, getStream() >> > 
-		(x, out, N, C, H, W, ksize, stride, OH, OW, 1.0f / (ksize * ksize));
+	if (isCountPadding) {
+		avgPool2DForwardCountPadKernel << <blocks, threads, 0, getStream() >> >
+			(x, out, N, C, H, W, ksize, stride, OH, OW, padding, 1.0f / (ksize * ksize));
+	}
+	else {
+		avgPool2DForwardNotCountPadKernel << <blocks, threads, 0, getStream() >> >
+			(x, out, N, C, H, W, ksize, stride, OH, OW, padding);
+	}
+}
+
+__global__ void avgPool2DBackwardCountPadKernel(
+	const float* __restrict__ grad_out,
+	float* __restrict__ grad_in,
+	size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride, size_t OH, size_t OW,
+	size_t padding, float one_over_k_2)
+{
+	unsigned int n = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int c = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (n >= N || c >= C || i >= H * W) return;
+
+	const long ih = (long)(i / W);
+	const long iw = (long)(i % W);
+	const long pad = (long)padding;
+	const long s = (long)stride;
+	const long k = (long)ksize;
+
+	long oh_lo = cdiv(ih + pad - k + 1, s);
+	long oh_hi = fdiv_floor(ih + pad, s);
+	long ow_lo = cdiv(iw + pad - k + 1, s);
+	long ow_hi = fdiv_floor(iw + pad, s);
+
+	if (oh_lo < 0) oh_lo = 0;
+	if (ow_lo < 0) ow_lo = 0;
+	if (oh_hi >= (long)OH) oh_hi = (long)OH - 1;
+	if (ow_hi >= (long)OW) ow_hi = (long)OW - 1;
+
+	float g = 0.0f;
+	if (oh_lo <= oh_hi && ow_lo <= ow_hi) {
+		const size_t go_base = (size_t)n * C * OH * OW + (size_t)c * OH * OW;
+		for (long oh = oh_lo; oh <= oh_hi; ++oh) {
+			const size_t row = go_base + (size_t)oh * OW;
+			for (long ow = ow_lo; ow <= ow_hi; ++ow) {
+				g += grad_out[row + (size_t)ow];
+			}
+		}
+	}
+	grad_in[(size_t)n * C * H * W + (size_t)c * H * W
+		+ (size_t)ih * W + (size_t)iw]
+		= g * one_over_k_2;
+}
+
+__global__ void avgPool2DBackwardNotCountPadKernel(
+	const float* __restrict__ grad_out,
+	float* __restrict__ grad_in,
+	size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride, size_t OH, size_t OW,
+	size_t padding)
+{
+	unsigned int n = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int c = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (n >= N || c >= C || i >= H * W) return;
+
+	const long ih = (long)(i / W);
+	const long iw = (long)(i % W);
+	const long pad = (long)padding;
+	const long s = (long)stride;
+	const long k = (long)ksize;
+
+	long oh_lo = cdiv(ih + pad - k + 1, s);
+	long oh_hi = fdiv_floor(ih + pad, s);
+	long ow_lo = cdiv(iw + pad - k + 1, s);
+	long ow_hi = fdiv_floor(iw + pad, s);
+
+	if (oh_lo < 0) oh_lo = 0;
+	if (ow_lo < 0) ow_lo = 0;
+	if (oh_hi >= (long)OH) oh_hi = (long)OH - 1;
+	if (ow_hi >= (long)OW) ow_hi = (long)OW - 1;
+
+	float g = 0.0f;
+	if (oh_lo <= oh_hi && ow_lo <= ow_hi) {
+		const size_t go_base = (size_t)n * C * OH * OW + (size_t)c * OH * OW;
+		for (long oh = oh_lo; oh <= oh_hi; ++oh) {
+			long hs = oh * s - pad;  if (hs < 0) hs = 0;
+			long he = oh * s - pad + k; if (he > (long)H) he = (long)H;
+			long cnt_h = he - hs;
+			const size_t row = go_base + (size_t)oh * OW;
+			for (long ow = ow_lo; ow <= ow_hi; ++ow) {
+				long ws = ow * s - pad;  if (ws < 0) ws = 0;
+				long we = ow * s - pad + k; if (we > (long)W) we = (long)W;
+				long cnt_w = we - ws;
+				g += grad_out[row + (size_t)ow] / (float)(cnt_h * cnt_w);
+			}
+		}
+	}
+	grad_in[(size_t)n * C * H * W + (size_t)c * H * W + (size_t)ih * W + (size_t)iw] = g;
+}
+
+extern "C" void launchAvgPool2DBackward(const float* grad, float* out, size_t N, size_t C, size_t H, size_t W,
+	size_t ksize, size_t stride, size_t padding, bool isCountPadding) {
+	auto threads = dim3{ 32, 2, 4 };
+	size_t OH = (H - ksize + 2 * padding) / stride + 1;
+	size_t OW = (W - ksize + 2 * padding) / stride + 1;
+	unsigned int dx = static_cast<unsigned int>((threads.x + H * W - 1) / threads.x);
+	unsigned int dy = static_cast<unsigned int>((threads.y + C - 1) / threads.y);
+	unsigned int dz = static_cast<unsigned int>((threads.z + N - 1) / threads.z);
+	dim3 blocks = { dx, dy, dz };
+	if (isCountPadding) {
+		avgPool2DBackwardCountPadKernel << <blocks, threads, 0, getStream() >> >
+			(grad, out, N, C, H, W, ksize, stride, OH, OW, padding, 1.0f / (ksize * ksize));
+	}
+	else {
+		avgPool2DBackwardNotCountPadKernel << <blocks, threads, 0, getStream() >> >
+			(grad, out, N, C, H, W, ksize, stride, OH, OW, padding);
+	}
 }
 
 // maxpool2D forward kernel

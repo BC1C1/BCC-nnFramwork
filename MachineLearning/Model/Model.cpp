@@ -83,6 +83,16 @@ void Model::addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size
 	else throw std::runtime_error("layer already exists: " + name.toStdString());
 }
 
+void Model::addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding, bool isCountPad)
+{
+	auto obj = makeShared<AvgPool2DOperatorNode>(H, W, C, K, stride, padding, isCountPad);
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
+}
+
 void Model::addFlatten(const QString& name)
 {
 	auto obj = makeShared<FlattenOperatorGNode>();

@@ -20,8 +20,14 @@ struct Expr {
 	Expr operator*(const Expr& right) const {
 		return { makeBinary(BinaryOp::MUL, node, right.node) };
 	}
+	Expr operator-(const Expr& right) const {
+		return { makeBinary(BinaryOp::SUB, node, right.node) };
+	}
 	Expr operator>(const Expr& right) const {
 		return { makeBinary(BinaryOp::GT, node, right.node) };
+	}
+	Expr operator/(const Expr& right) const {
+		return { makeBinary(BinaryOp::DIV, node, right.node) };
 	}
 	Expr attr(const QString& attrName) const {
 		return { makeAttr(node, attrName) };

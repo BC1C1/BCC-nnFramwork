@@ -89,7 +89,8 @@ public:
         }
 
         // ================= 输出层：改用你现有的 MaxPool =================
-        addMaxPool2D("pool", 8, 8, 64, 8, 8, 0);
+        // addMaxPool2D("pool", 8, 8, 64, 8, 8, 0);
+        addAvgPool2D("pool", 8, 8, 64, 8, 8, 0, false);
         addFlatten("flatten");
         addLinear("fc", 64, 10);
     }
@@ -168,25 +169,40 @@ public:
     virtual void declare(FlowBuilder& builder) override {
         auto trainTemplate = builder.makeTrainTemplate();
         auto& trainHooks = *trainTemplate.hooks;
-        Var epochs("epochs"), patience("patience"), noImprove("noImprove");
-        Var max_acc("max_acc"), cur_acc("cur_acc");
+        Var epochs("epochs"), patience("patience"), noImprove("noImprove"), i("i");
+        Var cur_acc("cur_acc"), max_lr("max_lr"), min_lr("min_lr"), lr("lr"), pi("pi");
         auto initBlock = ast::makeBlock({
             epochs = 100,
             patience = 3,
             noImprove = 0,
-            max_acc = 0.0f,
-            cur_acc = 0.0f
+            cur_acc = 0.0f,
+            max_lr = 0.001,
+            lr = max_lr,
+            min_lr = 1e-6,
+            pi = 3.14,
         });
         trainTemplate.on(InsertPoint::init, initBlock);
         // 把batch_cnt加回来, 现在loss是赋值，所以要手动收集loss
         Var batch_cnt("batch_cnt");
         Var y_loss("y_loss");
-        Var y("y");
+        Var y("y"), temp("temp");
         Var optimizer(builder.getOptimizerName());
         auto beforeBodyBlock = ast::makeBlock({
             batch_cnt = 0,
-            y_loss = 0.0f
+            y_loss = 0.0f,
+            // 设置学习率，用余弦退火
+            temp = makeCall("cos", { pi * i / 60 }),
+            lr = min_lr + (max_lr - min_lr) * 0.5 * (temp + 1),
+            optimizer.attr("learning_rate") = lr,
+            FlowBuilder::makeObserve("look_current_lr", { lr, i }),
         });
+        auto lookCurrentLR = [=](const RefTable& table) {
+            auto lr_value = table[lr].get<double>();
+            auto epoch = table[i].get<int>();
+            std::cout << "\nepoch: " << epoch << std::endl;
+            std::cout << "current learning rate is: " << lr_value << std::endl;
+            };
+        builder.addObserveFunc("look_current_lr", lookCurrentLR);
         trainTemplate.on(InsertPoint::before_body, beforeBodyBlock);
         // batch_cnt累加, loss累加
         auto beforePhase2Block = ast::makeBlock({
@@ -250,7 +266,7 @@ public:
         mylogic.append(evaluateStage.block->expand());
 
         QVector<APointer> finalLogic;
-        finalLogic.append(FlowBuilder::makeObserve("observe_result", { total, correct, Var("i"), cur_acc }));
+        finalLogic.append(FlowBuilder::makeObserve("observe_result", { total, correct, cur_acc }));
         auto observeResultFunc = [=](const RefTable& table) {
             Ref correctRef = table[correct];
             Ref totalRef = table[total];
@@ -259,34 +275,11 @@ public:
             auto acc = (double)correct_cnt / total_cnt;
             Ref curaccRef = table[cur_acc];
             curaccRef.set(acc);
-            int i = table["i"].get<int>();
-            std::cout << "\nepoch " << i << std::endl;
             std::cout << "now acc: " << acc << std::endl;
         };
         builder.addObserveFunc("observe_result", observeResultFunc);
         mylogic.append(ast::makeBlock(std::move(finalLogic))->expand());
         mylogic.append(observeLoss);
-        Var lr("lr");
-        auto ifStmt = makeIf(cur_acc > max_acc, makeBlock({
-            max_acc = cur_acc,
-            noImprove = 0
-            }),
-            makeBlock({
-            noImprove += 1,
-            makeIf(noImprove > patience, makeBlock({
-                noImprove = 0,
-                optimizer.attr("learning_rate") = optimizer.attr("learning_rate") * 0.5,
-                lr = optimizer.attr("learning_rate"),
-                builder.makeObserve("look_lr", {lr})
-            }))
-        }));
-        auto lookLR = [=](const RefTable& table) {
-            auto cur_lr = table[lr].get<double>();
-            std::cout << "now learning rate is: " << cur_lr << std::endl;
-        };
-        builder.addObserveFunc("look_lr", lookLR);
-
-        mylogic.append(ifStmt);
         trainTemplate.on(InsertPoint::after_body, ast::makeBlock(std::move(mylogic)));
 
         builder.addStage(trainTemplate);

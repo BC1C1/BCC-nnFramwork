@@ -69,7 +69,7 @@ namespace Basic {
 				size_t l = controller->length;
 				if (l != 0) {
 					cudaMallocAsync_throw(&data, sizeof(float) * l);
-					cudaMemcpy(data, controller->data_gpu, l * sizeof(float), cudaMemcpyDeviceToDevice);
+					cudaMemcpyAsync(data, controller->data_gpu, l * sizeof(float), cudaMemcpyDeviceToDevice, getStream());
 				}
 				deref();
 				controller = new Controller(data, l, 1);
@@ -319,7 +319,7 @@ public:
 			}
 			size_t l = size();
 			Tensor ret(shape(), rank());
-			cudaMemcpy(ret.data(), data(), sizeof(float) * l, cudaMemcpyDeviceToDevice);
+			cudaMemcpyAsync(ret.data(), data(), sizeof(float) * l, cudaMemcpyDeviceToDevice, getStream());
 			return ret;
 		}
 		size_t l = size();

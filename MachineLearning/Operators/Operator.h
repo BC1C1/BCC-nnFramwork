@@ -319,10 +319,41 @@ private:
 	size_t N_ = 0;
 };
 
-class AvgPool2D : public Operator
+class AvgPool2DOp : public Operator
 {
 public:
-
+	struct AvgPool2DConfig { int C, H, W, OH, OW, ksize, stride, padding; bool isCountPad; };
+public:
+	AvgPool2DOp() {}
+	AvgPool2DOp(const AvgPool2DConfig& config) : config(config) {}
+	virtual ~AvgPool2DOp() override = default;
+	virtual QVector<OperatorParam> getParams() override { return {}; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == 1);
+		const Tensor& x = *matrixes[0];
+		if (x.rank() != 4)
+			throw std::runtime_error(
+				"The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
+		int N = x.dim(0), C = x.dim(1);
+		Tensor ret({ N, C, config.OH, config.OW });
+		launchAvgPool2DForward(x.data(), ret.data(), N, C, config.H, config.W, config.ksize, config.stride,
+			config.padding, config.isCountPad);
+		return { ret };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+		assert(matrixes.size() == 1);
+		const Tensor& grad = *matrixes[0];
+		if (grad.rank() != 4)
+			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
+		int N = grad.dim(0), C = grad.dim(1);
+		Tensor ret({ N, C, config.H, config.W });
+		launchAvgPool2DBackward(grad.data(), ret.data(), N, C, config.H, config.W, config.ksize,
+			config.stride, config.padding, config.isCountPad);
+		return { ret };
+	}
+private:
+	AvgPool2DConfig config;
 };
 
 class FlattenOperator : public Operator

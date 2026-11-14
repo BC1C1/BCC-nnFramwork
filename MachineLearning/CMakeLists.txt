@@ -1,6 +1,8 @@
 find_package(Qt5 REQUIRED COMPONENTS Core)
 set(CMAKE_AUTOMOC ON)
 add_executable(MachineLearning
+VM/Instruction.h
+VM/Instruction.cpp
 VM/Expr.h
 VM/Ref.h
 VM/FlowBuilder.h

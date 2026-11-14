@@ -9,10 +9,11 @@
 #include "SGD.h"
 #include "Optimizer.h"
 #include "qvariant.h"
+#include "Instruction.h"
 
 enum class MType {
 	Tensor, List, Int, String, Operator, Environment, None, LossFunction, Float, Bool,
-	Optimizer, Frame, Dataset, Dict
+	Optimizer, BlockFrame, Dataset, Dict, CallFrame, Code, NativeFunction
 };
 
 class MObject
@@ -59,6 +60,12 @@ public:
 	virtual pointer __add__(const pointer& right) const {
 		throw std::runtime_error("the \"__add__\" hasn't been implemented");
 	}
+	virtual pointer __sub__(const pointer& right) const {
+		throw std::runtime_error("the \"__sub__\" hasn't been implemented");
+	}
+	virtual pointer __div__(const pointer& right) const {
+		throw std::runtime_error("the \"__div__\" hasn't been implemented");
+	}
 	virtual pointer __eq__(const pointer& right) const {
 		throw std::runtime_error("the \"__eq__\" hasn't been implemented");
 	}
@@ -67,6 +74,12 @@ public:
 	}
 	virtual pointer __lt__(const pointer& right) const {
 		throw std::runtime_error("the \"__lt__\" hasn't been implemented");
+	}
+	virtual pointer __le__(const pointer& right) const {
+		throw std::runtime_error("the \"__le__\" hasn't been implemented");
+	}
+	virtual pointer __call__(const pointer& listObj, const pointer& envir) const {
+		throw std::runtime_error("the \"__call__\" hasn't been implemented");
 	}
 	virtual void __update__() {
 		throw std::runtime_error("the \"__update__\" hasn't been implemented");
@@ -93,6 +106,9 @@ public:
 	virtual bool asBool() const {
 		throw std::runtime_error("the \"asBool\" hasn't been implemented");
 	}
+	virtual QString asString() const {
+		throw std::runtime_error("the \"asString\" hasn't been implemented");
+	}
 
 private:
 	MType type;
@@ -110,6 +126,9 @@ public:
 	virtual pointer __add__(const pointer& right) const override;
 	virtual pointer __ne__(const pointer& right) const override;
 	virtual pointer __gt__(const pointer& right) const override;
+	virtual pointer __le__(const pointer& right) const override;
+	virtual pointer __sub__(const pointer& right) const override;
+	virtual pointer __div__(const pointer& right) const override;
 	virtual int asInt() const override;
 	virtual double asDouble() const override;
 private:
@@ -126,6 +145,9 @@ public:
 	virtual pointer __add__(const pointer& right) const override;
 	virtual pointer __mul__(const pointer& right) const override;
 	virtual pointer __gt__(const pointer& right) const override;
+	virtual pointer __le__(const pointer& right) const override;
+	virtual pointer __sub__(const pointer& right) const override;
+	virtual pointer __div__(const pointer& right) const override;
 	virtual double asDouble() const override;
 	virtual int asInt() const override;
 private:
@@ -151,6 +173,7 @@ public:
 	virtual QVariant getValue() const override { return value; }
 	virtual size_t __hash__(uint seed = 0) const override { return qHash(value); }
 	virtual pointer __eq__(const pointer& r) const override;
+	virtual QString asString() const override;
 private:
 	QString value;
 };
@@ -278,11 +301,34 @@ public:
 	virtual pointer __ne__(const pointer& right) const override;
 };
 
+class NativeFunctionObject : public MObject
+{
+public:
+	using BuiltinFuncType = 
+		std::function<pointer(const pointer&, const pointer&)>;
+public:
+	NativeFunctionObject(
+		const QString& name, 
+		const pointer& listobj, 
+		const pointer& codeobj,
+		bool isBuiltin,
+		BuiltinFuncType cfunc) 
+		: MObject(MType::NativeFunction), listobj(listobj),
+	codeobj(codeobj), name(name), isBuiltin(isBuiltin), cfunc(cfunc) {}
+
+	virtual pointer __call__(const pointer& listObj, const pointer& envir) const override;
+	pointer listobj;
+	pointer codeobj;
+	QString name;
+	bool isBuiltin;
+	BuiltinFuncType cfunc;
+};
 
 class Environment : public MObject
 {
 public:
-	Environment() : MObject(MType::Environment), parentEnvironment(nullptr) {}
+	Environment(QSharedPointer<Environment> parentEnvir = nullptr) 
+		: MObject(MType::Environment), parentEnvironment(parentEnvir) {}
 	void setParentEnvir(pointer parent);
 	pointer getObject(const QString& name);
 	void assignHere(const QString& name, pointer object);
@@ -295,20 +341,38 @@ private:
 	pointer parentEnvironment;
 };
 
-class FrameObject : public MObject
+class BlockFrameObject : public MObject
 {
 public:
 	enum class FrameType {
 		WHILE
 	};
 public:
-	FrameObject(FrameType type) : MObject(MType::Frame), frameType(type) {}
+	BlockFrameObject(FrameType type) : MObject(MType::BlockFrame), frameType(type) {}
 	void setBeginAndEndPC(size_t beginPC, size_t endPC) { this->beginPC = beginPC; this->endPC = endPC; }
 	FrameType getFrameType() const { return frameType; }
 	FrameType frameType;
 	size_t beginPC;
 	size_t endPC;
 };
+
+class CodeObject : public MObject
+{
+public:
+	CodeObject(const QVector<Instruction>& codes = {}) : MObject(MType::Code), codes(codes) {}
+	QVector<Instruction> codes; // 亲爱的QVector还有一个好处，它是COW的浅拷贝
+	QVector<Instruction>& operator*() { return codes; }
+};
+
+class CallFrameObject : public MObject
+{
+public:
+	CallFrameObject(QSharedPointer<Environment> e, QSharedPointer<CodeObject> c) 
+		: MObject(MType::CallFrame), environment(e), codes(c) {}
+	QSharedPointer<Environment> environment;
+	QSharedPointer<CodeObject> codes;
+};
+
 inline size_t qHash(const QSharedPointer<MObject>& key, uint seed = 0) {
 	return key ? key->__hash__(seed) : 0;
 }

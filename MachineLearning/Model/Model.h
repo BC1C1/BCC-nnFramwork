@@ -50,6 +50,8 @@ public:
 		size_t K, size_t stride, size_t padding);
 	void addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
 		size_t padding = 0);
+	void addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
+		size_t padding, bool isCountPad);
 	void addFlatten(const QString& name);
 	void addAdd(const QString& name);
 	void addBatchNorm(const QString& name, size_t C, float momentum, float eps);

@@ -14,7 +14,7 @@ enum class ANodeType {
 	Block, Assignment, Variable, OperatorCall, List, OperatorDefine, LossDefine, LossCall,
 	InitOrAccumulate, OptimizerDefine, TrainWhileANode, Binary, None, Attribute, OptimizerCall,
 	ToUndefine, While, For, Int, Index, String, Observe, InsertPoint, TemplateBlock, Float, If,
-	Bool,
+	Bool, Call
 };
 
 enum class BinaryOp;
@@ -22,7 +22,8 @@ QString BinaryOpToQString(BinaryOp op);
 
 enum class BinaryOp {
 	//LT, LE, EQ, GE, GT, 
-	NE, AND, ADD, MUL, LE, GT
+	NE, AND, ADD, MUL, LE, GT,
+	SUB, DIV,
 };
 
 class ANode : public QEnableSharedFromThis<ANode> 
@@ -188,6 +189,17 @@ public:
 	bool value;
 };
 
+class CallANode : public ANode
+{
+public:
+	CallANode(APointer caller, APointer params) 
+		: ANode(ANodeType::Call), caller(caller), params(params) {}
+	virtual QJsonObject toJson() const override;
+	virtual QVector<APointer> expand() override;
+	APointer caller;
+	APointer params;
+};
+
 class OperatorCallANode : public ANode
 {
 public:
@@ -332,6 +344,7 @@ namespace ast {
 	inline APointer makeAttr_fast(const QString& caller, const QString& attr);
 	inline APointer makeAttr(APointer caller, const QString& attr);
 	inline APointer makeToUndefine(const QString& name);
+	inline APointer makeCall(const QString& funcName, QVector<APointer>&& params);
 
 
 	inline APointer makeInt(int v)
@@ -494,6 +507,12 @@ namespace ast {
 	inline APointer makeToUndefine(const QString& name)
 	{
 		return makeShared<ToUndefineANode>(name);
+	}
+
+	inline APointer makeCall(const QString& funcName, QVector<APointer>&& params)
+	{
+		auto listobj = makeShared<ListANode>(std::move(params));
+		return makeShared<CallANode>(makeShared<VariableANode>(funcName), listobj);
 	}
 
 }

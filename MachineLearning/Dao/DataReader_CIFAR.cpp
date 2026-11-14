@@ -45,8 +45,8 @@ void DataReader_CIFAR::readTrain()
             }
         }
     }
-	cudaMemcpy(trainData.data_gpu(), trainBodyRowData, sizeof(float) * bodySize * batchSize * 5, cudaMemcpyHostToDevice);
-	cudaMemcpy(trainLabel.data_gpu(), trainLabelRawData, sizeof(float) * 10 * batchSize * 5, cudaMemcpyHostToDevice);
+	cudaMemcpyAsync(trainData.data_gpu(), trainBodyRowData, sizeof(float) * bodySize * batchSize * 5, cudaMemcpyHostToDevice, getStream());
+	cudaMemcpyAsync(trainLabel.data_gpu(), trainLabelRawData, sizeof(float) * 10 * batchSize * 5, cudaMemcpyHostToDevice, getStream());
 	delete[] trainLabelRawData; delete[] trainBodyRowData;
     std::cout << "data for train is ready" << std::endl;
 }
@@ -92,12 +92,12 @@ void DataReader_CIFAR::readTest()
         }
     }
 
-    cudaMemcpy(testData.data_gpu(), bodyRaw,
+    cudaMemcpyAsync(testData.data_gpu(), bodyRaw,
         sizeof(float) * batchSize * bodySize,
-        cudaMemcpyHostToDevice);
-    cudaMemcpy(testLabel.data_gpu(), labelRaw,
+        cudaMemcpyHostToDevice, getStream());
+    cudaMemcpyAsync(testLabel.data_gpu(), labelRaw,
         sizeof(float) * batchSize * 10,
-        cudaMemcpyHostToDevice);
+        cudaMemcpyHostToDevice, getStream());
 
     delete[] labelRaw;
     delete[] bodyRaw;

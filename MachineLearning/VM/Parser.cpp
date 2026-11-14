@@ -206,6 +206,23 @@ QVector<APointer> Parser::parseAllDefines() {
 			statements.append(d);
 			break;
 		}
+		case GNodeType::AvgPool2DOp: {
+			auto obj = (AvgPool2DOperatorNode*)(op.get());
+			QVariantHash configData;
+			configData["H"] = obj->H;
+			configData["W"] = obj->W;
+			configData["OH"] = obj->OH;
+			configData["OW"] = obj->OW;
+			configData["C"] = obj->C;
+			configData["K"] = obj->K;
+			configData["stride"] = obj->stride;
+			configData["padding"] = obj->padding;
+			configData["isCount"] = obj->isCountPad;
+			QString name = "AvgPool2DOperator";
+			auto d = makeShared<OperatorDefineANode>(name, obj->name, std::move(configData));
+			statements.append(d);
+			break;
+		}
 		case GNodeType::FlattenOp: {
 			auto obj = (FlattenOperatorGNode*)(op.get());
 			QString name = "FlattenOperator";

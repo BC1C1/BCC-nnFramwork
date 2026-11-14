@@ -72,3 +72,11 @@ BatchNormGNode::BatchNormGNode(size_t C, float m, float eps)
 	: GNode(GNodeType::BatchNorm), C(C), m(m), eps(eps)
 {
 }
+
+AvgPool2DOperatorNode::AvgPool2DOperatorNode(size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding, bool isCountPad)
+	: GNode(GNodeType::AvgPool2DOp), H(H), W(W), C(C),
+	OH((H + 2 * padding - K) / stride + 1),
+	OW((W + 2 * padding - K) / stride + 1), K(K), stride(stride), padding(padding),
+	isCountPad(isCountPad)
+{
+}

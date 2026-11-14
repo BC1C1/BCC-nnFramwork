@@ -81,7 +81,7 @@ Tensor DataReader::readPicture(size_t N, const QString& dir, const char* split) 
             cpuData[i * rows * cols + j] = static_cast<float>(static_cast<unsigned char>(row[j])) / 255.0f;
         }
     }
-    cudaMemcpy(ret.data_gpu(), cpuData, sizeof(float) * ret.size(), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(ret.data_gpu(), cpuData, sizeof(float) * ret.size(), cudaMemcpyHostToDevice, getStream());
     delete[] cpuData;
     std::cout << "read success! filepath: " << path.toStdString() << std::endl;
     return ret;
@@ -137,7 +137,7 @@ Tensor DataReader::readLabel(size_t N, const QString& dir, const char* split)
         unsigned char lab = base[i];
         cpuData[i * 10 + lab] = 1.0;
     }
-    cudaMemcpy(ret.data_gpu(), cpuData, sizeof(float) * ret.size(), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(ret.data_gpu(), cpuData, sizeof(float) * ret.size(), cudaMemcpyHostToDevice, getStream());
     delete[] cpuData;
     return ret;
 }
