@@ -178,8 +178,16 @@ private:
 		for (int i = 1; i < x.rank() - 1; i++) list[i]++;
 		list[x.rank() - 1] = 1;
 
+		int N = x.dim(0);
 		const int M = x.size() / x.dim(1);
-		auto t = x.permute(list);
+		const int T = M / x.dim(0);
+		auto t = x;
+		if (T != 1) {
+			t = x.view({ N, config.C, T }).permute({ 0, 2, 1 });
+		}
+		else {
+			t = x.permute(list);
+		}
 		auto x_ = t.reshape({ M, config.C });
 		const size_t K = 128;
 		Tensor y(M, config.C);
@@ -200,46 +208,72 @@ private:
 				gamma.data(), beta.data(), config.epsilon, M, config.C, K);
 		}
 
-		const auto tshape = t.shape();
-		std::vector<int> backShape(tshape.begin(), tshape.begin() + x.rank());
-		std::vector<int> rlist(x.rank());
-		std::iota(rlist.begin(), rlist.end(), -1);
-		rlist[0] = 0; rlist[1] = x.rank() - 1;
-		return { y.view(backShape).permute(rlist).contiguous() };
+		if (T != 1) {
+			y = y.view({ N, T, config.C }).permute({ 0, 2, 1 }).contiguous();
+			// 接着还要展开, T 来自x从dim(2)开始一直到dim(rank - 1)
+			auto temp_s = y.shape();
+			std::vector<int> s(temp_s.begin(), temp_s.begin() + 2);
+			auto temp_xs = x.shape();
+			s.insert(s.end(), temp_xs.begin() + 2, temp_xs.begin() + x.rank());
+			return { y.view(s) };
+		}
+		else {
+			// 此时y只是M, C和输入的N, C完全一样
+			return { y };
+		}
 	}
 
 	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
 		assert(matrixes.size() == 1);
 		const Tensor& grad = *matrixes[0];
 		assert(grad.dim(1) == config.C);
+
 		std::vector<int> list(grad.rank());
 		std::iota(list.begin(), list.end(), 0);
 		for (int i = 1; i < grad.rank() - 1; i++) {
 			list[i]++;
 		}
 		list[grad.rank() - 1] = 1;
-		int M = grad.size() / grad.dim(1);
-		auto t = grad.permute(list);
+
+		int N = grad.dim(0);
+		const int M = grad.size() / grad.dim(1);
+		const int T = M / N;
+
+		auto t = grad;
+		if (T != 1) {
+			t = grad.view({ N, config.C, T }).permute({ 0, 2, 1 });
+		}
+		else {
+			t = grad.permute(list);
+		}
 		auto grad_ = t.reshape({ M, config.C });
+
 		const size_t K = 128;
 		db = grad_.sumCols();
 		dW = (grad_ * xhat).sumCols();
 		Tensor dxhat = grad_ * gamma; // (M, C) * (1, C)
 		Tensor dxhat_mean(1, config.C);
 		launchSumOneDim(dxhat.data(), dxhat_mean.data(), M, config.C, (float)1 / M, K);
+
 		Tensor dxhat_xhat_mean(1, config.C);
 		launchSumElementwiseMulOneDim(xhat.data(), dxhat.data(), dxhat_xhat_mean.data(), M, config.C,
 			(float)1 / M, K);
+
 		Tensor dx(M, config.C);
 		launchBNBackward(grad_.data(), gamma.data(), xhat.data(), sigma.data(), dxhat_mean.data(),
 			dxhat_xhat_mean.data(), dx.data(), config.epsilon, M, config.C, K);
-		const auto gshape = t.shape();
-		std::vector<int> N__Cshape(gshape.begin(), gshape.begin() + t.rank()); // array -> vector
-		std::vector<int> rlist(grad.rank());
-		std::iota(rlist.begin(), rlist.end(), -1);
-		rlist[0] = 0; rlist[1] = grad.rank() - 1;
-		dx = dx.view(N__Cshape).permute(rlist).contiguous();
-		return { dx };
+		if (T != 1) {
+			dx = dx.view({ N, T, config.C }).permute({ 0, 2, 1 }).contiguous();
+			auto temp_dx_shape = dx.shape();
+			std::vector<int> s(temp_dx_shape.begin(), temp_dx_shape.begin() + 2);
+			auto temp_grad_shape = grad.shape();
+			s.insert(s.end(), temp_grad_shape.begin() + 2, temp_grad_shape.begin() + grad.rank());
+
+			return { dx.view(s) };
+		}
+		else {
+			return { dx };
+		}
 	}
 
 private:

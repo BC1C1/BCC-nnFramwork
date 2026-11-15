@@ -86,6 +86,7 @@ private:
 	void execute_div();
 	void execute_sub();
 	void execute_call(bool& isGO);
+	void executer_pop();
 	void execute_create_loss();
 	void execute_create_op(QVariant& operand);
 	void execute_create_optimizer(QVariant& operand);
@@ -107,6 +108,7 @@ private:
 private:
 	void registerAllBuiltin();
 	void registerCos();
+	void registerPrint();
 private:
 	//QVector<Instruction> codes;
 	// QSharedPointer<CodeObject> codes;

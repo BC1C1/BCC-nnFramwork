@@ -308,9 +308,12 @@ void OptimizerObject::addLayer(pointer op)
 	optimizer->addLayer(opobj->getData());
 }
 
+bool DatasetObject::isRegistered = false;
+QHash<QString, pointer> DatasetObject::attributes = {};
+
 DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset)
 	: MObject(MType::Dataset), validsize(validsize), batchsize(batchsize),
-	randomlist(nullptr), batchptr(validsize), validptr(0)
+	randomlist(nullptr), batchptr(validsize), validptr(0), validsizeCache(validsize)
 {
 	assert(dataset->getType() == MType::Dict);
 	this->dataset = qSharedPointerCast<DictObject>(dataset);
@@ -333,34 +336,20 @@ DatasetObject::~DatasetObject()
 	cudaFreeAsync_throw(randomlist);
 }
 
+void DatasetObject::init()
+{
+	if (!isRegistered) {
+		isRegistered = true;
+		registerAllMethods();
+	}
+}
+
 pointer DatasetObject::__getattribute__(const QString& attrName)
 {
-	if (attrName == "next_batch") {
-		return getNextBatchSet();
-	}
-	if (attrName == "next_valid_batch") {
-		return getNextValidBatch();
-	}
-	if (attrName == "next_test_batch") {
-		return getNextValidBatch();
-	}
-	if (attrName == "reset_batch") {
-		resetBatchPtr();
-		return makeShared<NoneObject>();
-	}
-	if (attrName == "reset_valid_batch") {
-		resetValidPtr();
-		return makeShared<NoneObject>();
-	}
-	if (attrName == "reset_test_batch") {
-		resetValidPtr();
-		return makeShared<NoneObject>();
-	}
-	if (attrName == "as_test") {
-		asTest();
-		return makeShared<NoneObject>();
-	}
-	throw std::runtime_error(QString("Error: Attribute %1 does not exist").arg(attrName).toStdString());
+	auto iter = attributes.find(attrName);
+	if (iter == attributes.end())
+		throw std::runtime_error("Class Dataset has no attribute as: " + attrName.toStdString());
+	return iter.value();
 }
 
 pointer DatasetObject::getNextValidBatch()
@@ -413,9 +402,196 @@ void DatasetObject::resetValidPtr()
 	validptr = 0;
 }
 
+void DatasetObject::registerAllMethods() {
+	registerGetNextBatch();
+	registerGetNextValidBatch();
+	registerGetNextTestBatch();
+	registerResetBatch();
+	registerRestValidBatch();
+	registerResetTestBatch();
+	registerAsTest();
+	registerAsTrain();
+}
+
+void DatasetObject::registerGetNextBatch()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"next_batch",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["next_batch"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		return selfObj->getNextBatchSet();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerGetNextValidBatch()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"next_valid_batch",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["next_valid_batch"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		return selfObj->getNextValidBatch();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerGetNextTestBatch()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"next_test_batch",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["next_test_batch"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		return selfObj->getNextValidBatch();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerResetBatch()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"reset_batch",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["reset_batch"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		selfObj->resetBatchPtr();
+		return makeShared<NoneObject>();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerRestValidBatch()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"reset_valid_batch",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["reset_valid_batch"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		selfObj->resetValidPtr();
+		return makeShared<NoneObject>();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerResetTestBatch()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"reset_test_batch",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["reset_test_batch"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		selfObj->resetValidPtr();
+		return makeShared<NoneObject>();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerAsTest()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"as_test",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["as_test"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		selfObj->asTest();
+		return makeShared<NoneObject>();
+		};
+	funcobj->cfunc = cfunc;
+}
+
+void DatasetObject::registerAsTrain()
+{
+	auto funcobj = makeShared<FunctionObject>(
+		"as_train",
+		makeShared<ListObject>(),
+		nullptr,
+		true,
+		nullptr
+	);
+	attributes["as_train"] = funcobj;
+	auto cfunc = [&](const pointer& self, const pointer& listobj, const pointer& envir) -> pointer {
+		assert(listobj->getType() == MType::List);
+		assert(envir->getType() == MType::Environment);
+		assert(self->getType() == MType::Dataset);
+		auto selfObj = (DatasetObject*)(self.get());
+		selfObj->asTest();
+		return makeShared<NoneObject>();
+		};
+	funcobj->cfunc = cfunc;
+}
+
 void DatasetObject::asTest()
 {
 	validsize = N;
+}
+
+void DatasetObject::asTrain()
+{
+	validsize = validsizeCache;
+}
+
+pointer BoolObject::__str__() const
+{
+	QString str = value ? "True" : "False";
+	return makeShared<StringObject>(str);
 }
 
 pointer BoolObject::__ne__(const pointer& right) const
@@ -512,6 +688,11 @@ pointer DictObject::__ne__(const pointer& other) const
 	return nullptr;
 }
 
+pointer StringObject::__str__() const
+{
+	return makeShared<StringObject>(value);
+}
+
 pointer StringObject::__eq__(const pointer& r) const
 {
 	if (r->getType() != MType::String)
@@ -523,6 +704,11 @@ pointer StringObject::__eq__(const pointer& r) const
 QString StringObject::asString() const
 {
 	return value;
+}
+
+pointer IntObject::__str__() const
+{
+	return makeShared<StringObject>(QString::number(value));
 }
 
 pointer IntObject::__add__(const pointer& right) const
@@ -576,6 +762,11 @@ void FloatObject::setValue(QVariant& v)
 	value = v.toDouble(); 
 }
 
+pointer FloatObject::__str__() const
+{
+	return makeShared<StringObject>(QString::number(value));
+}
+
 pointer FloatObject::__iadd__(const pointer& right)
 {
 	value += right->asDouble();
@@ -624,7 +815,7 @@ int FloatObject::asInt() const
 	return (int)value;
 }
 
-pointer NativeFunctionObject::__call__(const pointer& listobj, const pointer& envir) const
+pointer FunctionObject::__call__(const pointer& listobj, const pointer& envir) const
 {
 	// this->listobj里是形参表, 这里简单实现, 检查size拉倒
 	assert(envir->getType() == MType::Environment);
@@ -635,11 +826,17 @@ pointer NativeFunctionObject::__call__(const pointer& listobj, const pointer& en
 	auto tlistobj = (ListObject*)(listobj.get());
 	auto& flist = flistobj->getData();
 	auto& tlist = tlistobj->getData();
-	if (flist.size() != tlist.size())
-		throw std::runtime_error("Parameter mismatch");
-	for (size_t i = 0; i < flist.size(); i++) {
-		QString name = flist[i]->asString();
-		environment->assignHere(name, tlist[i]);
+	if (!isVariadic) {
+		if (flist.size() != tlist.size())
+			throw std::runtime_error("Parameter mismatch");
+		for (size_t i = 0; i < flist.size(); i++) {
+			QString name = flist[i]->asString();
+			environment->assignHere(name, tlist[i]);
+		}
+	}
+	else {
+		if (flist.size() != 1) throw std::runtime_error("The parameter mapping is unclear");
+		environment->assignHere(flist[0]->asString(), listobj);
 	}
 	return nullptr;
 }

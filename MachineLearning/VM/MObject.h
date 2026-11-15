@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Utils.h"
 #include "Matrix.h"
 #include "Operator.h"
 #include "LossFunction.h"
@@ -13,10 +12,10 @@
 
 enum class MType {
 	Tensor, List, Int, String, Operator, Environment, None, LossFunction, Float, Bool,
-	Optimizer, BlockFrame, Dataset, Dict, CallFrame, Code, NativeFunction
+	Optimizer, BlockFrame, Dataset, Dict, CallFrame, Code, Function
 };
 
-class MObject
+class MObject : public QEnableSharedFromThis<MObject>
 {
 public:
 	using pointer = QSharedPointer<MObject>;
@@ -32,7 +31,11 @@ public:
 	virtual void setValue(QVariant& data) {
 		throw std::runtime_error("the \"setValue\" hasn't been implemented");
 	}
+	virtual void init() {}
 public:
+	virtual pointer __str__() const {
+		throw std::runtime_error("the \"__str__\" hasn't been implemented");
+	}
 	virtual pointer __iadd__(const pointer& other) {
 		throw std::runtime_error("the \"__iadd__\" hasn't been implemented");
 	}
@@ -114,6 +117,15 @@ private:
 	MType type;
 };
 
+// 另外的在Utils.h里
+template <typename T, typename... Args>
+std::enable_if_t<std::is_base_of_v<MObject, T>, QSharedPointer<T>>
+makeSharedImpl(Priority<1>, Args&&... args) {
+	auto obj = QSharedPointer<T>::create(std::forward<Args>(args)...);
+	obj->init();
+	return obj;
+}
+
 class ListObject;
 class DictObject;
 
@@ -123,6 +135,7 @@ public:
 	IntObject(int value) : MObject(MType::Int), value(value) {}
 	virtual QVariant getValue() const override { return value; }
 	virtual void setValue(QVariant& value) { this->value = value.toInt(); }
+	virtual pointer __str__() const override;
 	virtual pointer __add__(const pointer& right) const override;
 	virtual pointer __ne__(const pointer& right) const override;
 	virtual pointer __gt__(const pointer& right) const override;
@@ -141,6 +154,7 @@ public:
 	FloatObject(double value) : MObject(MType::Float), value(value) {}
 	virtual QVariant getValue() const override { return value; }
 	virtual void setValue(QVariant& v) override;
+	virtual pointer __str__() const override;
 	virtual pointer __iadd__(const pointer& right) override;
 	virtual pointer __add__(const pointer& right) const override;
 	virtual pointer __mul__(const pointer& right) const override;
@@ -159,6 +173,7 @@ class BoolObject : public MObject
 public:
 	BoolObject(bool value) : MObject(MType::Bool), value(value) {}
 	virtual QVariant getValue() const override { return value; }
+	virtual pointer __str__() const override;
 	virtual pointer __ne__(const pointer& right) const override;
 	virtual pointer __and__(const pointer& righ) const override;
 	virtual bool asBool() const override;
@@ -171,6 +186,7 @@ class StringObject : public MObject
 public:
 	StringObject(QString value) : MObject(MType::String), value(value) {}
 	virtual QVariant getValue() const override { return value; }
+	virtual pointer __str__() const override;
 	virtual size_t __hash__(uint seed = 0) const override { return qHash(value); }
 	virtual pointer __eq__(const pointer& r) const override;
 	virtual QString asString() const override;
@@ -224,15 +240,26 @@ class DatasetObject : public MObject
 public:
 	DatasetObject(size_t validsize, size_t batchsize, pointer dataset);
 	virtual ~DatasetObject();
+	virtual void init() override;
 public:
 	virtual pointer __getattribute__(const QString& attrName) override;
 	void asTest();
-private:
+	void asTrain();
+public:
 	pointer getNextValidBatch();
 	pointer getNextBatchSet();
 	void resetBatchPtr();
 	void resetValidPtr();
-
+private:
+	void registerAllMethods();
+	void registerGetNextBatch();
+	void registerGetNextValidBatch();
+	void registerGetNextTestBatch();
+	void registerResetBatch();
+	void registerRestValidBatch();
+	void registerResetTestBatch();
+	void registerAsTest();
+	void registerAsTrain();
 private:
 	QSharedPointer<DictObject> dataset;
 	size_t N;
@@ -240,6 +267,9 @@ private:
 	size_t* randomlist;
 	size_t batchptr;
 	size_t validptr;
+	size_t validsizeCache;
+	static bool isRegistered;
+	static QHash<QString, pointer> attributes;
 };
 
 class ListObject : public MObject
@@ -301,20 +331,20 @@ public:
 	virtual pointer __ne__(const pointer& right) const override;
 };
 
-class NativeFunctionObject : public MObject
+class FunctionObject : public MObject
 {
 public:
-	using BuiltinFuncType = 
-		std::function<pointer(const pointer&, const pointer&)>;
+	using BuiltinFuncType = std::function<pointer(const pointer&, const pointer&, const pointer&)>;
 public:
-	NativeFunctionObject(
+	FunctionObject(
 		const QString& name, 
 		const pointer& listobj, 
 		const pointer& codeobj,
 		bool isBuiltin,
-		BuiltinFuncType cfunc) 
-		: MObject(MType::NativeFunction), listobj(listobj),
-	codeobj(codeobj), name(name), isBuiltin(isBuiltin), cfunc(cfunc) {}
+		BuiltinFuncType cfunc,
+		bool isVariadic = false)
+		: MObject(MType::Function), listobj(listobj),
+	codeobj(codeobj), name(name), isBuiltin(isBuiltin), cfunc(cfunc), isVariadic(isVariadic) {}
 
 	virtual pointer __call__(const pointer& listObj, const pointer& envir) const override;
 	pointer listobj;
@@ -322,6 +352,7 @@ public:
 	QString name;
 	bool isBuiltin;
 	BuiltinFuncType cfunc;
+	bool isVariadic;
 };
 
 class Environment : public MObject

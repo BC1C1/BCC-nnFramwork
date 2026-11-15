@@ -286,6 +286,11 @@ private:
 		}
 		case ANodeType::Call: {
 			auto obj = (CallANode*)(expr.get());
+			if (obj->caller->type == ANodeType::Attribute) {
+				auto attr = (AttributeANode*)(obj->caller.get());
+				compileExpression(attr->caller);
+			}
+			else cache.push_back({ Code::LOAD_NONE });
 			compileExpression(obj->caller);
 			compileExpression(obj->params);
 			cache.push_back({ Code::CALL });

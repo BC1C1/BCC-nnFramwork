@@ -16,21 +16,21 @@ HookTypePtr FlowBuilder::createHook()
 	return QSharedPointer<QHash<int, APointer>>::create();
 }
 
-APointer FlowBuilder::makeForward()
+APointer FlowBuilder::forward()
 {
 	AstList temp;
 	parser.parseForwardAndBackward(temp, true);
 	return temp.forward;
 }
 
-APointer FlowBuilder::makeForwardNoLoss()
+APointer FlowBuilder::forwardNoLoss()
 {
 	AstList temp;
 	parser.parseForwardAndBackward(temp, false);
 	return temp.forward;
 }
 
-APointer FlowBuilder::makeBackward()
+APointer FlowBuilder::backward()
 {
 	AstList temp;
 	parser.parseForwardAndBackward(temp, true);
@@ -44,39 +44,45 @@ APointer FlowBuilder::makeBackwardNoLoss()
 	return temp.backward;
 }
 
-APointer FlowBuilder::makeUpdate()
+APointer FlowBuilder::update()
 {
 	return makeShared<OptimizerCallANode>(parser.getOptimizerName());
 }
 
 APointer FlowBuilder::makeNextTrainBatch()
 {
-	return makeAssign(getBatchDictName(), makeAttr_fast(getDatasetName(), "next_batch"));
+	auto func = makeAttr_fast(getDatasetName(), "next_batch");
+	return makeAssign(getBatchDictName(), makeCall(func, {}));
 }
 
-APointer FlowBuilder::makeNextValidBatch()
+APointer FlowBuilder::nextValidBatch()
 {
-	return makeAssign(getBatchDictName(), makeAttr_fast(getDatasetName(), "next_valid_batch"));
+	auto func = makeAttr_fast(getDatasetName(), "next_valid_batch");
+	return makeAssign(getBatchDictName(), makeCall(func, {}));
 }
 
 APointer FlowBuilder::makeNextTestBatch()
 {
-	return makeAssign(getBatchDictName(), makeAttr_fast(getTestsetName(), "next_test_batch"));
+	auto func = makeAttr_fast(getTestsetName(), "next_test_batch");
+	return makeAssign(getBatchDictName(), makeCall(func, {}));
 }
 
-APointer FlowBuilder::makeResetTrainBatch()
+APointer FlowBuilder::resetTrainBatch()
 {
-	return makeAssign(getTrashName(), makeAttr_fast(getDatasetName(), "reset_batch"));
+	auto func = makeAttr_fast(getDatasetName(), "reset_batch");
+	return makeCall(func, {});
 }
 
-APointer FlowBuilder::makeResetValidBatch()
+APointer FlowBuilder::resetValidBatch()
 {
-	return makeAssign(getTrashName(), makeAttr_fast(getDatasetName(), "reset_valid_batch"));
+	auto func = makeAttr_fast(getDatasetName(), "reset_valid_batch");
+	return makeCall(func, {});
 }
 
 APointer FlowBuilder::makeResetTestBatch()
 {
-	return makeAssign(getTrashName(), makeAttr_fast(getTestsetName(), "reset_test_batch"));
+	auto func = makeAttr_fast(getTestsetName(), "reset_test_batch");
+	return makeCall(func, {});
 }
 
 QVector<APointer> FlowBuilder::updateAllDataset()
@@ -99,7 +105,7 @@ QVector<APointer> FlowBuilder::clearAllGrads()
 	return ret;
 }
 
-APointer FlowBuilder::makeObserve(const QString& id, const QVector<Var>& obj)
+APointer FlowBuilder::observe(const QString& id, const QVector<Var>& obj)
 {
 	QStringList observelist;
 	for (const auto& o : obj) {
@@ -139,7 +145,7 @@ TemplateHandle<InsertPoint> FlowBuilder::makeTrainTemplate()
 
 	statements.append(makeNextTrainBatch());
 	statements.append(makeInnerWhile(hook));
-	statements.append(makeResetTrainBatch());
+	statements.append(resetTrainBatch());
 	// i = i + 1
 	statements.append(makeAssign("i", makeBinary(BinaryOp::ADD, makeVar("i"), makeInt(1))));
 
@@ -178,12 +184,12 @@ TemplateHandle<InsertPoint> FlowBuilder::makePridictTemplate()
 
 	bodyStmts.append(makeInsertPoint(InsertPoint::after_phase1, hook));
 
-	bodyStmts.append(makeForwardNoLoss());
+	bodyStmts.append(forwardNoLoss());
 
 	// phase2
 	bodyStmts.append(makeInsertPoint(InsertPoint::before_phase2, hook));
 
-	bodyStmts.append(makeNextValidBatch());
+	bodyStmts.append(nextValidBatch());
 
 	bodyStmts.append(makeInsertPoint(InsertPoint::after_phase2, hook));
 
@@ -191,8 +197,8 @@ TemplateHandle<InsertPoint> FlowBuilder::makePridictTemplate()
 
 	QVector<APointer> statements;
 	statements.append(makeSetIsTrain(false));
-	statements.append(makeResetValidBatch());
-	statements.append(makeNextValidBatch());
+	statements.append(resetValidBatch());
+	statements.append(nextValidBatch());
 	statements.append(makeWhile(condition, while_template));
 	statements.append(makeSetIsTrain(true));
 	auto block = makeBlock(std::move(statements));
@@ -211,13 +217,13 @@ APointer FlowBuilder::makeInnerWhile(HookTypePtr hook)
 
 	statements.append(makeInsertPoint(InsertPoint::after_phase1, hook));
 
-	statements.append(makeForward());
-	statements.append(makeBackward());
+	statements.append(forward());
+	statements.append(backward());
 
 	// 更新+batch_dict = dataset.next_batch
 	statements.append(makeInsertPoint(InsertPoint::before_phase2, hook));
 
-	statements.append(makeUpdate());
+	statements.append(update());
 	statements.append(makeNextTrainBatch());
 
 	statements.append(makeInsertPoint(InsertPoint::after_phase2, hook));

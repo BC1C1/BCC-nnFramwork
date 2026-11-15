@@ -42,21 +42,25 @@ public:
 		return makeShared<InsertPointANode>(int(key));
 	}
 	QString getOptimizerName() { return parser.getOptimizerName(); }
-	APointer makeForward(); 
-	APointer makeForwardNoLoss();
-	APointer makeBackward();	
+	APointer forward(); 
+	APointer forwardNoLoss();
+	APointer backward();	
 	APointer makeBackwardNoLoss();
-	APointer makeUpdate();
+	APointer update();
 	static APointer makeNextTrainBatch();
-	static APointer makeNextValidBatch();
+	APointer nextTrainBatch() { return makeNextTrainBatch(); }
+	static APointer nextValidBatch();
 	static APointer makeNextTestBatch();
-	static APointer makeResetTrainBatch();
-	static APointer makeResetValidBatch();
+	APointer nextTestBatch() { return makeNextTestBatch(); }
+	static APointer resetTrainBatch();
+	static APointer resetValidBatch();
 	static APointer makeResetTestBatch();
+	APointer resetTestBatch() { return makeResetTestBatch(); }
 	QVector<APointer> updateAllDataset();
 	QVector<APointer> clearAllGrads();
-	static APointer makeObserve(const QString& id, const QVector<Var>& obj);
+	static APointer observe(const QString& id, const QVector<Var>& obj);
 	static APointer makeSetIsTrain(bool isTrain);
+	APointer setTrain(bool isTrain) { return makeSetIsTrain(isTrain); }
 
 	TemplateHandle<InsertPoint> makeTrainTemplate();
 	TemplateHandle<InsertPoint> makePridictTemplate();
@@ -69,5 +73,72 @@ private:
 };
 
 QString keyName(InsertPointForInnerTemplate i);
+
+namespace dsl::detail {
+	template<class T>
+	void push(QVector<APointer>& out, T&& x) {
+		if constexpr (std::is_same_v<std::decay_t<T>, QVector<APointer>>) {
+			out += x;
+		}
+		else {
+			out.append(APointer(std::forward<T>(x)));
+		}
+	}
+}
+
+namespace dsl {
+	template<class... S>
+	APointer Seq(S&&... s) {
+		QVector<APointer> v;
+		(dsl::detail::push(v, std::forward<S>(s)), ...);
+		return makeBlock(v);
+	}
+
+	class IfThen {
+		APointer cond_, then_;
+	public:
+		IfThen(APointer c, APointer t) : cond_(std::move(c)), then_(std::move(t)) {}
+
+		template<class... T>
+		APointer Else(T&&... t) const {
+			return makeIf(cond_, then_, Seq(std::forward<T>(t)...));
+		}
+
+		operator APointer() const { return makeIf(cond_, then_); }
+	};
+
+	class If {
+		APointer cond_;
+	public:
+		explicit If(APointer c) : cond_(std::move(c)) {}
+
+		template <class... T>
+		IfThen Then(T&&... t) const {
+			return IfThen(cond_, Seq(std::forward<T>(t)...));
+		}
+	};
+
+	class While {
+		APointer cond_;
+	public:
+		explicit While(APointer c) : cond_(std::move(c)) {}
+
+		template <class... T>
+		APointer Do(T&&... t) const {
+			return makeWhile(cond_, Seq(std::forward<T>(t)...));
+		}
+	};
+
+	template <class... T>
+	APointer call(const QString& name, T&&... args) {
+		return makeCall(name, { APointer(std::forward<T>(args))... });
+	}
+
+	template <class... T>
+	APointer observe(const QString& name, T&&... vars) {
+		return FlowBuilder::observe(name, { APointer(std::forward<T>(vars))... });
+	}
+}
+
 
 

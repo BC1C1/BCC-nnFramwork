@@ -80,6 +80,7 @@ void Interpreter::run() {
 		case Code::DIV:					execute_div();							break;
 		case Code::SUB:					execute_sub();							break;
 		case Code::CALL:				execute_call(isGo);						break;
+		case Code::POP:					executer_pop();							break;
 		case Code::HALT:				execute_halt();							return;
 		default:
 			throw std::runtime_error("UNKNOWN CODE WHILE RUNNING");
@@ -297,14 +298,26 @@ void Interpreter::execute_call(bool& isGO)
 {
 	auto params = popValue();
 	auto caller = popValue();
-	assert(caller->getType() == MType::NativeFunction);
-	auto callerobj = (NativeFunctionObject*)(caller.get());
-	if (callerobj->isBuiltin == false)
-		throw std::runtime_error("not implemented");
-	auto newEnvir = makeShared<Environment>(currEnvir());
-	caller->__call__(params, newEnvir);
-	auto& cfunc = callerobj->cfunc;
-	pushValue(cfunc(params, newEnvir));
+	auto callerscaller = popValue();
+	auto callerType = caller->getType();
+	if (callerType == MType::Function) {
+		auto callerobj = (FunctionObject*)(caller.get());
+		if (callerobj->isBuiltin == false)
+			throw std::runtime_error("not implemented");
+		auto newEnvir = makeShared<Environment>(currEnvir());
+		caller->__call__(params, newEnvir);
+		auto& cfunc = callerobj->cfunc;
+		pushValue(cfunc(callerscaller, params, newEnvir));
+		return;
+	}
+	else {
+		throw std::runtime_error("not a callable");
+	}
+}
+
+void Interpreter::executer_pop()
+{
+	popValue();
 }
 
 void Interpreter::execute_create_loss() {
@@ -401,18 +414,38 @@ QSharedPointer<CallFrameObject> Interpreter::popCallFrame()
 void Interpreter::registerAllBuiltin()
 {
 	registerCos();
+	registerPrint();
 }
 
 void Interpreter::registerCos()
 {
 	auto param = makeShared<ListObject>(QVector<pointer>{ makeShared<StringObject>("x") });
-	auto func = makeShared<NativeFunctionObject>("cos", param, nullptr, true, nullptr);
+	auto func = makeShared<FunctionObject>("cos", param, nullptr, true, nullptr);
 	currEnvir()->assignHere("cos", func);
-	auto ptr = [](const pointer& params, const pointer& environment) -> pointer {
+	auto ptr = [](const pointer& self, const pointer& params, const pointer& environment) -> pointer {
 		assert(environment->getType() == MType::Environment);
 		auto env = (Environment*)(environment.get());
 		auto value = env->getObject("x")->asDouble();
 		return makeShared<FloatObject>(cos(value));
+		};
+	func->cfunc = ptr;
+}
+
+void Interpreter::registerPrint()
+{
+	auto param = makeShared<ListObject>(QVector<pointer>{makeShared<StringObject>("expressions")});
+	auto func = makeShared<FunctionObject>("print", param, nullptr, true, nullptr, true);
+	currEnvir()->assignHere("print", func);
+	auto ptr = [](const pointer& self, const pointer& params, const pointer& environment) -> pointer {
+		assert(environment->getType() == MType::Environment);
+		auto env = (Environment*)(environment.get());
+		auto list = env->getObject("expressions");
+		auto listobj = (ListObject*)(list.get());
+		for (const auto& s : listobj->getData()) {
+			auto str = s->__str__();
+			std::cout << str->asString().toStdString();
+		}
+		return makeShared<NoneObject>();
 		};
 	func->cfunc = ptr;
 }

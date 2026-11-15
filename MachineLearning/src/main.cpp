@@ -4,12 +4,22 @@
 #include "Compiler.h"
 #include "Model.h"
 #include "DataReader_CIFAR.h"
+#include "cuda.h"
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift);
 bool randomBoolInt(int true_prob = 5000);
 void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double filpProbability);
 void cutout(Tensor& batch, size_t C, size_t H, size_t W, int L);
 void dataAugmentation(Tensor& batch, size_t C, size_t H, size_t W, 
     int maxShift, double filpProbability, int L);
+using namespace dsl;
+
+// ---------------- dataset switch ----------------
+// CIFAR-100 shares the CIFAR-10 binary layout; only the class count changes.
+constexpr bool kUseCifar100 = true;
+constexpr size_t kNumClasses = kUseCifar100 ? 100 : 10;
+static const char* kDatasetDir = kUseCifar100
+    ? "CIFAR-10-100/cifar-100-binary"
+    : "CIFAR-10-100";
 
 class CifarVGGModel : public Model
 {
@@ -92,7 +102,7 @@ public:
         // addMaxPool2D("pool", 8, 8, 64, 8, 8, 0);
         addAvgPool2D("pool", 8, 8, 64, 8, 8, 0, false);
         addFlatten("flatten");
-        addLinear("fc", 64, 10);
+        addLinear("fc", 64, (int)kNumClasses);
     }
 
     virtual void forward() override {
@@ -167,11 +177,14 @@ public:
         addOutput(out, "y");
     }
     virtual void declare(FlowBuilder& builder) override {
-        auto trainTemplate = builder.makeTrainTemplate();
-        auto& trainHooks = *trainTemplate.hooks;
         Var epochs("epochs"), patience("patience"), noImprove("noImprove"), i("i");
         Var cur_acc("cur_acc"), max_lr("max_lr"), min_lr("min_lr"), lr("lr"), pi("pi");
-        auto initBlock = ast::makeBlock({
+        Var batch_cnt("batch_cnt"), train_loss("train_loss"), cos("cos"), y("y"), print("print");
+        Var valid_total("valid_total"), valid_correct("valid_correct");
+        Var batch_var(getBatchDictName()), trainDataset(getDatasetName()), optimizer(builder.getOptimizerName());
+        Var correct_test("correct_test"), total_test("batch_test");
+        builder.addStage(Seq(
+            i = 0,
             epochs = 100,
             patience = 3,
             noImprove = 0,
@@ -180,73 +193,75 @@ public:
             lr = max_lr,
             min_lr = 1e-6,
             pi = 3.14,
-        });
-        trainTemplate.on(InsertPoint::init, initBlock);
-        // 把batch_cnt加回来, 现在loss是赋值，所以要手动收集loss
-        Var batch_cnt("batch_cnt");
-        Var y_loss("y_loss");
-        Var y("y"), temp("temp");
-        Var optimizer(builder.getOptimizerName());
-        auto beforeBodyBlock = ast::makeBlock({
-            batch_cnt = 0,
-            y_loss = 0.0f,
-            // 设置学习率，用余弦退火
-            temp = makeCall("cos", { pi * i / 60 }),
-            lr = min_lr + (max_lr - min_lr) * 0.5 * (temp + 1),
-            optimizer.attr("learning_rate") = lr,
-            FlowBuilder::makeObserve("look_current_lr", { lr, i }),
-        });
-        auto lookCurrentLR = [=](const RefTable& table) {
-            auto lr_value = table[lr].get<double>();
-            auto epoch = table[i].get<int>();
-            std::cout << "\nepoch: " << epoch << std::endl;
-            std::cout << "current learning rate is: " << lr_value << std::endl;
-            };
-        builder.addObserveFunc("look_current_lr", lookCurrentLR);
-        trainTemplate.on(InsertPoint::before_body, beforeBodyBlock);
-        // batch_cnt累加, loss累加
-        auto beforePhase2Block = ast::makeBlock({
-            batch_cnt += 1,
-            y_loss += naming::loss(y)
-        });
-        trainTemplate.on(InsertPoint::before_phase2, beforePhase2Block);
-        // 每个batch观察loss
-        auto observeLoss = FlowBuilder::makeObserve("observe_loss", { y_loss, batch_cnt });
-        Var total("total"), correct("correct");
-        QVector<APointer> mylogic;
-        mylogic.append({
-            total = 0,
-            correct = 0,
-        });
+            While(i != epochs).Do(
+                batch_cnt = 0,
+                train_loss = 0,
+                optimizer.attr("learning_rate") = min_lr + (max_lr - min_lr) * 0.5 * (cos.call(pi * i / epochs) + 1),
+                lr = optimizer.attr("learning_rate"),
+                print.call("\nepoch: ", i, "\n"),
+                print.call("now lr: ", lr, "\n"),
 
-        // after phase1 以后增强x, 插入observe拿到x，然后增强
-        auto observexpoint = builder.makeObserve("observe_x", { Var("x") });
-        trainTemplate.on(InsertPoint::after_phase1, observexpoint);
+                builder.setTrain(true),
+                builder.nextTrainBatch(),
+                While(batch_var != None()).Do(
+                    builder.clearAllGrads(),
+                    builder.updateAllDataset(),
+                    builder.observe("data_augmentation", { Var("x") }),
+                    builder.forward(),
+                    builder.backward(),
+                    builder.update(),
+                    batch_cnt += 1,
+                    train_loss += naming::loss(y),
+                    builder.nextTrainBatch()
+                ),
+
+                print.call("train loss is: ", train_loss / batch_cnt, "\n"),
+                builder.resetTrainBatch(),
+
+                valid_total = 0,
+                valid_correct = 0,
+
+                builder.setTrain(false),
+                builder.resetValidBatch(),
+                builder.nextValidBatch(),
+                While(batch_var != None()).Do(
+                    builder.updateAllDataset(),
+                    builder.forwardNoLoss(),
+                    builder.observe("assessment_and_statistics", { y, naming::real(y), valid_total, valid_correct }),
+                    builder.nextValidBatch()
+                ),
+                cur_acc = valid_correct / valid_total,
+                print.call("valid acc is: ", cur_acc, "\n"),
+                i += 1
+            ),
+            // test 
+            builder.setTrain(false),
+            builder.resetTestBatch(),
+            builder.nextTestBatch(),
+
+            correct_test = 0,
+            total_test = 0,
+
+            While(batch_var != None()).Do(
+                builder.updateAllDataset(),
+                builder.forwardNoLoss(),
+                builder.observe("observe_test_evaluate", { y, naming::real(y), correct_test, total_test }),
+                builder.nextTestBatch()
+            ),
+
+            print.call("\n\ntest acc is: ", correct_test / total_test)
+        ));
+
         auto observeX = [=](const RefTable& table) {
             Tensor batch_x = table["x"].get<Tensor>();
-            //augmentShift(batch_x, 3, 32, 32, 3);
             dataAugmentation(batch_x, 3, 32, 32, 3, 0.5, 16);
             table["x"].set(batch_x);
         };
-        builder.addObserveFunc("observe_x", observeX);
-
-        auto evaluateStage = builder.makePridictTemplate();
-        auto observeResult = FlowBuilder::makeObserve("observe_acc",
-            { y, naming::real(y), total, correct });
-        evaluateStage.on(InsertPoint::before_phase2, ast::makeBlock({ observeResult }));
-
-        auto observeLossFunc = [=](const RefTable& table) {
-            double lossValue = table[y_loss].get<double>();
-            int batchs = table[batch_cnt].get<int>();
-            double validAcc = lossValue / batchs;
-            std::cout << "loss: " << validAcc << std::endl;
-
-            };
-        builder.addObserveFunc("observe_loss", observeLossFunc);
+        builder.addObserveFunc("data_augmentation", observeX);
 
         auto observeAccFunc = [=](const RefTable& table) {
-            Ref correctRef = table[correct];
-            Ref totalRef = table[total];
+            Ref correctRef = table[valid_correct];
+            Ref totalRef = table[valid_total];
             int correct_cnt = correctRef.get<int>();
             int total_cnt = totalRef.get<int>();
             auto y_pred_matrix = table[y].get<Tensor>();
@@ -261,87 +276,33 @@ public:
             total_cnt += M;
             totalRef.set(total_cnt);
             correctRef.set(correct_cnt);
+
+            //cudaMemPool_t pool;
+            //cudaDeviceGetDefaultMemPool(&pool, 0);
+            //cuuint64_t used, reserved;
+            //cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemCurrent, &used);
+            //cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &reserved);
+            //std::cout << "\n" << used << "\n" << reserved << "\n";
         };
-        builder.addObserveFunc("observe_acc", observeAccFunc);
-        mylogic.append(evaluateStage.block->expand());
+        builder.addObserveFunc("assessment_and_statistics", observeAccFunc);
 
-        QVector<APointer> finalLogic;
-        finalLogic.append(FlowBuilder::makeObserve("observe_result", { total, correct, cur_acc }));
-        auto observeResultFunc = [=](const RefTable& table) {
-            Ref correctRef = table[correct];
-            Ref totalRef = table[total];
-            int correct_cnt = correctRef.get<int>();
-            int total_cnt = totalRef.get<int>();
-            auto acc = (double)correct_cnt / total_cnt;
-            Ref curaccRef = table[cur_acc];
-            curaccRef.set(acc);
-            std::cout << "now acc: " << acc << std::endl;
-        };
-        builder.addObserveFunc("observe_result", observeResultFunc);
-        mylogic.append(ast::makeBlock(std::move(finalLogic))->expand());
-        mylogic.append(observeLoss);
-        trainTemplate.on(InsertPoint::after_body, ast::makeBlock(std::move(mylogic)));
-
-        builder.addStage(trainTemplate);
-
-        QVector<APointer> testStmts;
-        testStmts.append(FlowBuilder::makeSetIsTrain(false));
-        testStmts.append(FlowBuilder::makeResetTestBatch());
-        testStmts.append(FlowBuilder::makeNextTestBatch());
-        Var correct_test("correct_test_cnt"), total_test("batch_test_cnt");
-        auto test_init = ast::makeBlock({
-            correct_test = 0,
-            total_test = 0
+        builder.addObserveFunc("observe_test_evaluate", [=](const RefTable& table) {
+            int correct_cnt = table[correct_test].get<int>();
+            int total_cnt = table[total_test].get<int>();
+            auto yp = table[y].get<Tensor>();
+            auto yr = table[naming::real(y)].get<Tensor>();
+            int M = yp.rows(), N = yp.cols();
+            bool* bools = launchOneHotAndCompare(yp.data_gpu(), yr.data_gpu(), M, N);
+            for (size_t i = 0; i < M; i++) if (bools[i]) correct_cnt++;
+            delete[] bools;
+            table[total_test].set(total_cnt + M);
+            table[correct_test].set(correct_cnt);
             });
-        testStmts.append(test_init);
-
-        // 构造while
-        // 1. condition
-        auto condition = ast::makeBinary(BinaryOp::NE, ast::makeBatchDictVar(), ast::makeNone());
-        // 2. body
-        QVector<APointer> bodyStmts;
-        bodyStmts.append(builder.updateAllDataset());
-        bodyStmts.append(builder.makeForwardNoLoss());
-        bodyStmts.append(builder.makeObserve("observe_test_evaluate",
-            { y, naming::real(y), correct_test, total_test }));
-        bodyStmts.append(builder.makeNextTestBatch());
-        testStmts.append(ast::makeWhile(condition, ast::makeBlock(std::move(bodyStmts))));
-        testStmts.append(builder.makeObserve("observe_test_result",
-            { correct_test, total_test }));
-        auto testStage = ast::makeBlock(std::move(testStmts));
-        builder.addStage(testStage);
-        auto observeTestEvaluate = [=](const RefTable& table) {
-            Ref correctRef = table[correct_test];
-            Ref totalRef = table[total_test];
-            int correct_cnt = correctRef.get<int>();
-            int total_cnt = totalRef.get<int>();
-            auto y_pred_matrix = table[y].get<Tensor>();
-            auto y_real_matrix = table[naming::real(y)].get<Tensor>();
-            size_t M = y_pred_matrix.rows();
-            size_t N = y_pred_matrix.cols();
-            bool* bools = launchOneHotAndCompare(y_pred_matrix.data_gpu(), y_real_matrix.data_gpu(), M, N);
-            for (int i = 0; i < M; i++) {
-                if (bools[i]) correct_cnt++;
-            }
-            delete[] bools;
-            total_cnt += M;
-            totalRef.set(total_cnt);
-            correctRef.set(correct_cnt);
-            };
-        builder.addObserveFunc("observe_test_evaluate", observeTestEvaluate);
-        auto observeTestResult = [=](const RefTable& table) {
-            Ref correctRef = table[correct_test];
-            Ref totalRef = table[total_test];
-            int correct_cnt = correctRef.get<int>();
-            int total_cnt = totalRef.get<int>();
-            std::cout << "\n\nfinal acc: " << (double)correct_cnt / total_cnt << std::endl;
-            };
-        builder.addObserveFunc("observe_test_result", observeTestResult);
     }
 };
 
 int main() {
-    DataReader_CIFAR reader;
+    DataReader_CIFAR reader(kNumClasses, QString::fromUtf8(kDatasetDir));
     reader.readAll();
     auto& input = reader.trainData;
     auto& target = reader.trainLabel;
@@ -354,6 +315,7 @@ int main() {
     model.bindInputTest("x", input_test);
     model.bindOutputTest("y", target_test);
     model.setBatchsize(64);
+    model.setValidRadio(0.1);
     model.setLossFunction("CrossEntropy");
     model.setOptimizer("Adam");
 

@@ -319,19 +319,18 @@ namespace ast {
 	inline APointer makeFloat(double v);
 	inline APointer makeString(const QString& s);
 	inline APointer makeNone();
+	inline APointer None();
 	inline APointer makeVar(const QString& name);
-	inline APointer makeTrashVar();
 	inline APointer makeDatasetVar();
 	inline APointer makeTestsetVar();
 	inline APointer makeBatchDictVar();
 	inline QString getBatchDictName();
 	inline QString getDatasetName();
 	inline QString getTestsetName();
-	inline QString getTrashName();
 	inline APointer makeBinary(BinaryOp op, APointer l, APointer r);
 	inline APointer makeIndex(APointer caller, APointer key);
 
-	inline APointer makeBlock(QVector<APointer>&& stmts = {});
+	inline APointer makeBlock(QVector<APointer> stmts = {});
 	inline APointer makeBlock(std::initializer_list<APointer> stmts);
 	inline APointer makeTemplateBlock(QVector<APointer>&& stmts, HookTypePtr hook);
 	inline APointer makeIf(APointer cond, APointer body);
@@ -345,7 +344,7 @@ namespace ast {
 	inline APointer makeAttr(APointer caller, const QString& attr);
 	inline APointer makeToUndefine(const QString& name);
 	inline APointer makeCall(const QString& funcName, QVector<APointer>&& params);
-
+	inline APointer makeCall(APointer caller, QVector<APointer>&& params);
 
 	inline APointer makeInt(int v)
 	{
@@ -367,14 +366,14 @@ namespace ast {
 		return makeShared<NoneANode>();
 	}
 
+	APointer None()
+	{
+		return makeNone();
+	}
+
 	inline APointer makeVar(const QString& name)
 	{
 		return makeShared<VariableANode>(name);
-	}
-
-	inline APointer makeTrashVar()
-	{
-		return makeVar(getTrashName());
 	}
 
 	inline APointer makeDatasetVar()
@@ -407,11 +406,6 @@ namespace ast {
 		return "!testdataset";
 	}
 
-	inline QString getTrashName()
-	{
-		return "!trash";
-	}
-
 	inline APointer makeBinary(BinaryOp op, APointer l, APointer r)
 	{
 		return makeShared<Binary>(op, l, r);
@@ -422,7 +416,7 @@ namespace ast {
 		return makeShared<IndexANode>(caller, key);
 	}
 
-	inline APointer makeBlock(QVector<APointer>&& stmts)
+	inline APointer makeBlock(QVector<APointer> stmts)
 	{
 		return makeShared<BlockANode>(std::move(stmts));
 	}
@@ -513,6 +507,12 @@ namespace ast {
 	{
 		auto listobj = makeShared<ListANode>(std::move(params));
 		return makeShared<CallANode>(makeShared<VariableANode>(funcName), listobj);
+	}
+
+	APointer makeCall(APointer caller, QVector<APointer>&& params)
+	{
+		auto listobj = makeShared<ListANode>(std::move(params));
+		return makeShared<CallANode>(caller, listobj);
 	}
 
 }

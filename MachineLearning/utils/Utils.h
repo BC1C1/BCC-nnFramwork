@@ -4,10 +4,20 @@
 #include <utility>
 #include "stdexcept"
 
+template <int N> struct Priority : Priority<N - 1>  {};
+template <>      struct Priority<0>                 {};
+
 template <typename T, typename... Args>
-QSharedPointer<T> makeShared(Args&&... args) {
+QSharedPointer<T> makeSharedImpl(Priority<0>, Args&&... args) {
     return QSharedPointer<T>::create(std::forward<Args>(args)...);
 }
+
+template <typename T, typename... Args>
+QSharedPointer<T> makeShared(Args&&... args) {
+    return makeSharedImpl<T>(Priority<8>{}, std::forward<Args>(args)...);
+}
+
+
 namespace naming {
     class NameBuilder
     {
