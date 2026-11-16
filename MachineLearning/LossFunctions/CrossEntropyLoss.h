@@ -10,6 +10,8 @@
 class CrossEntropyLoss : public LossFunction
 {
 public:
+	CrossEntropyLoss(const QVariantHash& config);
+public:
 	virtual double forward(const Tensor& pred, const Tensor& real) override;
 	virtual Tensor backward() override;
 
@@ -19,6 +21,6 @@ private:
 	Tensor softmaxCache;
 	Tensor oneHotCache;
 	Tensor logsoftmaxCache;
-	float eps = 0.1;
+	float eps;
 };
 

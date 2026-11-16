@@ -133,9 +133,10 @@ ListANode::ListANode(QVector<APointer>&& elements)
 {
 }
 
-LossFuntionDefineANode::LossFuntionDefineANode(const QString& lossName, const QString& outputName)
-	: ANode(ANodeType::LossDefine), lossName(lossName), outputName(outputName)
+LossFuntionDefineANode::LossFuntionDefineANode(const QString& lossName, const QString& outputName, const QVariantHash& config)
+	: ANode(ANodeType::LossDefine), lossName(lossName), config(config)
 {
+	this->config["outputName"] = outputName;
 }
 
 QJsonObject LossFuntionDefineANode::toJson() const
@@ -143,7 +144,7 @@ QJsonObject LossFuntionDefineANode::toJson() const
 	QJsonObject ret;
 	ret["type"] = "LossDefine";
 	ret["lossName"] = lossName;
-	ret["outputName"] = outputName;
+	ret["config"] = QJsonObject::fromVariantHash(config);
 	return ret;
 }
 
@@ -168,9 +169,10 @@ QJsonObject LossFunctionCallANode::toJson() const
 	return ret;
 }
 
-OptimizerDefineANode::OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames)
-	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName), operatorNames(std::move(operatorNames))
+OptimizerDefineANode::OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames, const QVariantHash& optimizerConfig)
+	: ANode(ANodeType::OptimizerDefine), optimizerName(optimizerName), optimizerConfig(optimizerConfig)
 {
+	this->optimizerConfig["operators"] = operatorNames;
 }
 
 QJsonObject OptimizerDefineANode::toJson() const
@@ -178,11 +180,7 @@ QJsonObject OptimizerDefineANode::toJson() const
 	QJsonObject ret;
 	ret["type"] = "OptimizerDefine";
 	ret["optimizerName"] = optimizerName;
-	QJsonArray arr;
-	for (const auto& name : operatorNames) {
-		arr.append(name);
-	}
-	ret["operatorList"] = arr;
+	ret["optimizerConfig"] = QJsonObject::fromVariantHash(optimizerConfig);
 	return ret;
 }
 

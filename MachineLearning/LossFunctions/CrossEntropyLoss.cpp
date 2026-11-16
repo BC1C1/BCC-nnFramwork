@@ -1,5 +1,9 @@
 #include "CrossEntropyLoss.h"
 
+CrossEntropyLoss::CrossEntropyLoss(const QVariantHash& config) {
+    eps = config["label_smoothing"].toFloat();
+}
+
 double CrossEntropyLoss::forward(const Tensor& pred, const Tensor& real)
 {
     // pred is value

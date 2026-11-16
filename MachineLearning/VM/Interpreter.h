@@ -23,7 +23,7 @@
 //	BACKWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
 //	UPDATE,				// [optimizerObject] -> []
 //	INITORACCUMULATE,	// if operand is in environment, add in place, else assign. [obj] -> []
-//	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> [lossObj]
+//	CREATE_LOSS,		// [strobj(lossobj)] -> [lossObj]
 //	CREATE_OPTIMIZER,	// [strobj(optimizername)] -> [optimizerObj]
 //	JUMP_IF_FALSE,		// [boolObj] -> [], PC = operand.toInt()
 //	JUMP,				// [] -> [], PC = operand.toInt()
@@ -43,6 +43,8 @@
 //	HALT
 //};
 
+using OutputCallBackType = std::function<void(const QString&)>;
+
 class Interpreter
 {
 public:
@@ -54,6 +56,7 @@ public:
 	void setCode(const QVector<Instruction>& codes);
 	void setObserveFunction(const QHash<QString, ObserveFunction>& funcs);
 	void setDataSet(const QHash<QString, Tensor>& dataSet, size_t validsize, size_t batchsize, const QHash<QString, Tensor>& testset);
+	void setOutputFunc(OutputCallBackType func) { printFunc = func; }
 	void run();
 private:
 	int PC = 0;
@@ -87,7 +90,7 @@ private:
 	void execute_sub();
 	void execute_call(bool& isGO);
 	void executer_pop();
-	void execute_create_loss();
+	void execute_create_loss(QVariant& operand);
 	void execute_create_op(QVariant& operand);
 	void execute_create_optimizer(QVariant& operand);
 	void execute_forward(QVariant& operand);
@@ -109,11 +112,9 @@ private:
 	void registerAllBuiltin();
 	void registerCos();
 	void registerPrint();
+	OutputCallBackType printFunc = [](const QString& info) {std::cout << info.toStdString(); };
 private:
-	//QVector<Instruction> codes;
-	// QSharedPointer<CodeObject> codes;
 	QStack<pointer> valueStack;
-	// QSharedPointer<Environment> envir;
 	QStack<QSharedPointer<CallFrameObject>> callFrameStack;
 	QStack<QSharedPointer<BlockFrameObject>> blockFrameStack;
 	QHash<QString, ObserveFunction> observeFunctionTable;

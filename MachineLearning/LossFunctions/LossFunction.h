@@ -2,6 +2,7 @@
 
 #include "cuda_bridge.h"
 #include "Matrix.h"
+#include "qvariant.h"
 
 class LossFunction
 {

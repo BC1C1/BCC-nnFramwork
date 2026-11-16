@@ -225,14 +225,14 @@ pointer TensorObject::__iadd__(const pointer& other) {
 	return result;
 }
 
-LossFunctionObject::LossFunctionObject(const QString& lossName, const QString& outputName) 
+LossFunctionObject::LossFunctionObject(const QString& lossName, const QString& outputName, const QVariantHash& config)
 	: MObject(MType::LossFunction), outputName(outputName)
 {
 	if (lossName == "MSE") {
 		loss = makeShared<MSELoss>();
 	}
 	else if (lossName == "CrossEntropy") {
-		loss = makeShared<CrossEntropyLoss>();
+		loss = makeShared<CrossEntropyLoss>(config);
 	}
 	else {
 		throw std::runtime_error("unknown lossfunction name");
@@ -269,10 +269,11 @@ pointer LossFunctionObject::__backward__(const pointer& list)
 	return makeShared<ListObject>(std::move(ret));
 }
 
-OptimizerObject::OptimizerObject(const QString& optimizerName) : MObject(MType::Optimizer)
+OptimizerObject::OptimizerObject(const QString& optimizerName, const QVariantHash& config) 
+	: MObject(MType::Optimizer), config(config)
 {
 	if (optimizerName == "Adam") {
-		optimizer = makeShared<Optimizer>();
+		optimizer = makeShared<Optimizer>(config);
 	}
 }
 

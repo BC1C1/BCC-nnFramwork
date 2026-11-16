@@ -303,7 +303,7 @@ private:
 class LossFunctionObject : public MObject
 {
 public:
-	LossFunctionObject(const QString& lossName, const QString& outputName);
+	LossFunctionObject(const QString& lossName, const QString& outputName, const QVariantHash& config);
 	virtual pointer __forward__(const pointer& list) override;
 	virtual pointer __backward__(const pointer& list) override;
 private:
@@ -314,13 +314,14 @@ private:
 class OptimizerObject : public MObject
 {
 public:
-	OptimizerObject(const QString& optimizerName);
+	OptimizerObject(const QString& optimizerName, const QVariantHash& config);
 	virtual void __setattribute__(const QString& name, const pointer& obj) override;
 	virtual pointer __getattribute__(const QString& name) override;
 	virtual void __update__() override;
 	void addLayer(pointer op);
 private:
 	QSharedPointer<OptimizerBase> optimizer;
+	QVariantHash config;
 };
 
 class NoneObject : public MObject

@@ -39,15 +39,15 @@ private:
 			}
 			else if (s->type == ANodeType::LossDefine) {
 				auto lossDefine = (LossFuntionDefineANode*)(s.get());
-				cache.push_back({ Code::LOAD_STRING, lossDefine->outputName });
+				auto& outputName = lossDefine->config["outputName"];
 				cache.push_back({ Code::LOAD_STRING, lossDefine->lossName });
-				cache.push_back({ Code::CREATE_LOSS });
-				cache.push_back({ Code::STORE_VAR, lossDefine->outputName + lossDefine->lossName });
+				cache.push_back({ Code::CREATE_LOSS, QVariant::fromValue(lossDefine->config)});
+				cache.push_back({ Code::STORE_VAR, outputName.toString() + lossDefine->lossName});
 			}
 			else if (s->type == ANodeType::OptimizerDefine) {
 				auto optimizerDefine = (OptimizerDefineANode*)(s.get());
 				cache.push_back({ Code::LOAD_STRING, optimizerDefine->optimizerName });
-				cache.push_back({ Code::CREATE_OPTIMIZER, optimizerDefine->operatorNames });
+				cache.push_back({ Code::CREATE_OPTIMIZER, QVariant::fromValue(optimizerDefine->optimizerConfig) });
 				cache.push_back({ Code::STORE_VAR, optimizerDefine->optimizerName });
 			}
 		}

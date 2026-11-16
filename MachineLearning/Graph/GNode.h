@@ -134,11 +134,17 @@ struct Graph
 	QSet<GPointer> outputs;
 };
 
+struct NameAndConfig
+{
+	QString name;
+	QVariantHash config;
+};
+
 struct GraphDataConfig
 {
 	Graph graph;
 	QHash<QString, GPointer> ops;
-	QString optimizerName;
-	QHash<QString, QString> lossConfig;
+	NameAndConfig optimizerWithConfig;
+	QHash<QString, NameAndConfig> lossConfig;
 	QStringList portNameList;
 };

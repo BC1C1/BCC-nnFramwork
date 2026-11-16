@@ -5,6 +5,7 @@
 #include "Model.h"
 #include "DataReader_CIFAR.h"
 #include "cuda.h"
+#include "TableBuilder.h"
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift);
 bool randomBoolInt(int true_prob = 5000);
 void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double filpProbability);
@@ -15,7 +16,7 @@ using namespace dsl;
 
 // ---------------- dataset switch ----------------
 // CIFAR-100 shares the CIFAR-10 binary layout; only the class count changes.
-constexpr bool kUseCifar100 = true;
+constexpr bool kUseCifar100 = false;
 constexpr size_t kNumClasses = kUseCifar100 ? 100 : 10;
 static const char* kDatasetDir = kUseCifar100
     ? "CIFAR-10-100/cifar-100-binary"
@@ -185,7 +186,7 @@ public:
         Var correct_test("correct_test"), total_test("batch_test");
         builder.addStage(Seq(
             i = 0,
-            epochs = 100,
+            epochs = 1,
             patience = 3,
             noImprove = 0,
             cur_acc = 0.0f,
@@ -198,8 +199,8 @@ public:
                 train_loss = 0,
                 optimizer.attr("learning_rate") = min_lr + (max_lr - min_lr) * 0.5 * (cos.call(pi * i / epochs) + 1),
                 lr = optimizer.attr("learning_rate"),
-                print.call("\nepoch: ", i, "\n"),
-                print.call("now lr: ", lr, "\n"),
+                //print.call("\nepoch: ", i, "\n"),
+                //print.call("now lr: ", lr, "\n"),
 
                 builder.setTrain(true),
                 builder.nextTrainBatch(),
@@ -215,7 +216,7 @@ public:
                     builder.nextTrainBatch()
                 ),
 
-                print.call("train loss is: ", train_loss / batch_cnt, "\n"),
+                //print.call("train loss is: ", train_loss / batch_cnt, "\n"),
                 builder.resetTrainBatch(),
 
                 valid_total = 0,
@@ -231,7 +232,8 @@ public:
                     builder.nextValidBatch()
                 ),
                 cur_acc = valid_correct / valid_total,
-                print.call("valid acc is: ", cur_acc, "\n"),
+                //print.call("valid acc is: ", cur_acc, "\n"),
+                print.call(i, ",", lr, ",", train_loss / batch_cnt, ",", cur_acc, ","),
                 i += 1
             ),
             // test 
@@ -249,7 +251,8 @@ public:
                 builder.nextTestBatch()
             ),
 
-            print.call("\n\ntest acc is: ", correct_test / total_test)
+            //print.call("\n\ntest acc is: ", correct_test / total_test),
+            print.call(",,,,", correct_test / total_test)
         ));
 
         auto observeX = [=](const RefTable& table) {
@@ -316,10 +319,19 @@ int main() {
     model.bindOutputTest("y", target_test);
     model.setBatchsize(64);
     model.setValidRadio(0.1);
-    model.setLossFunction("CrossEntropy");
-    model.setOptimizer("Adam");
+    model.setLossFunctionForClassification("CrossEntropy", 0.1);
+    model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 5e-2);
+
+    // file
+    TableBuilder tableBuilder;
+    tableBuilder.setHeader({ "epoch", "learning_rate", "train_loss", "valid_acc", "test_acc"});
+    QString targetPath = "D:\\DSHWS\\ML框架测试\\result\\out.csv";
+    auto func = tableBuilder.listen(targetPath);
+    model.setPrintCallBack(func);
 
     model.run();
+
+    tableBuilder.save();
 
     return 0;
 }

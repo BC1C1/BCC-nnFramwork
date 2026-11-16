@@ -20,6 +20,7 @@ public:
 	void setObserver(const QHash<QString, Interpreter::ObserveFunction>& func);
 	void compile();
 	void clearAll();
+	void setOutputFunc(std::function<void(const QString&)> func);
 	void run();
 private:
 	Compiler compiler;

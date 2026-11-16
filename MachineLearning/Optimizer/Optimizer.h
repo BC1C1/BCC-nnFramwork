@@ -8,11 +8,12 @@
 #include "SGD.h"
 #include "Operator.h"
 
+#include "qvariant.h"
+
 class Optimizer : public OptimizerBase
 {
 public:
-	Optimizer() : learning_rate(cfg::learning_rate), b1(cfg::momentum), b2(cfg::b2), epsilon(cfg::epsilon), t(0) {}
-
+	Optimizer(const QVariantHash& config);
 	virtual void step() override;
 
 	virtual void addLayer(QSharedPointer<Operator> layer) override;
@@ -22,7 +23,7 @@ public:
 	virtual float getLR() const override { return learning_rate; }
 private:
 	double learning_rate;
-	float b1, b2, epsilon;
+	float b1, b2, epsilon, weight_decay;
 	int t;
 	QVector<QSharedPointer<Operator>> layers;
 };

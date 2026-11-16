@@ -7,7 +7,7 @@ void Parser::setData(const GraphDataConfig& config)
 	graph = config.graph;
 	ops = config.ops;
 	lossConfig = config.lossConfig;
-	optimizerName = config.optimizerName;
+	optimizerWithConfig = config.optimizerWithConfig;
 	portNameList = config.portNameList;
 }
 
@@ -111,7 +111,7 @@ QVector<APointer> Parser::parseLoss(bool isForward)
 		for (const auto& o : graph.outputs) {
 			assert(o->getType() == GNodeType::Variable);
 			auto outputName = o->getName();
-			auto lossFunctionName = lossConfig[outputName];
+			auto lossFunctionName = lossConfig[outputName].name;
 			auto realName = naming::real(outputName); 
 			auto lossName = naming::loss(outputName);
 			auto predObj = makeShared<VariableANode>(outputName);
@@ -129,7 +129,7 @@ QVector<APointer> Parser::parseLoss(bool isForward)
 		for (const auto& o : graph.outputs) {
 			assert(o->getType() == GNodeType::Variable);
 			auto outputName = o->getName();
-			auto lossName = lossConfig[outputName];
+			auto lossName = lossConfig[outputName].name;
 			auto realName = naming::real(outputName);
 			auto gradName = naming::grad(outputName);
 			auto predObj = makeShared<VariableANode>(outputName);
@@ -262,7 +262,7 @@ QVector<APointer> Parser::parseLossFuntionDefine()
 {
 	QVector<APointer> ret;
 	for (auto iter = lossConfig.begin(); iter != lossConfig.end(); ++iter) {
-		ret.append(makeShared<LossFuntionDefineANode>(iter.value(), iter.key()));
+		ret.append(makeShared<LossFuntionDefineANode>(iter.value().name, iter.key(), iter.value().config));
 	}
 	return ret;
 }
@@ -270,7 +270,8 @@ QVector<APointer> Parser::parseLossFuntionDefine()
 APointer Parser::parseOptimizerDefine()
 {
 	auto namelist = ops.keys();
-	return makeShared<OptimizerDefineANode>(optimizerName, std::move(namelist));
+	return makeShared<OptimizerDefineANode>
+		(optimizerWithConfig.name, std::move(namelist), optimizerWithConfig.config);
 }
 
 APointer Parser::makeOneLeftAssign(const QString& name, APointer right)

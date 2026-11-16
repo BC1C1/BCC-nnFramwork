@@ -28,22 +28,28 @@ public:
 	using pointer = Interpreter::pointer;
 public:
 	Model();
-	void setOptimizer(const QString& optimizerName);
-	void setBatchsize(size_t newSize);
-
 protected:
 	virtual void forward() = 0;
 	virtual void declare(FlowBuilder& builder) = 0;
 public:
+	// basic -- in main
 	GPointer makeInput(const QString& name);
 	void addOutput(GPointer var, const QString& name);
+	void setBatchsize(size_t newSize);
+	void setValidRadio(double ratio);
+	void setPrintCallBack(std::function<void(const QString&)> func) { this->outputFunc = func; }
+	// dataset -- in main
 	void bindInput(const QString& inputName, const Tensor& inputData);
 	void bindInputTest(const QString& inputName, const Tensor& inputData);
 	void bindOutputTarget(const QString& outputName, const Tensor& outputData);
 	void bindOutputTest(const QString& outputName, const Tensor& outputData);
-	void bindOutputLoss(const QString& outputName, const QString& lossName);
-	void setLossFunction(const QString& lossName);
-	void setValidRadio(double ratio);
+	// loss -- in main or init
+	void bindOutputLossForClassification(const QString& outputName, const QString& lossName, double label_smoothing = 0.1);
+	void setLossFunctionForClassification(const QString& lossName, double label_smoothing = 0.1);
+	// optimizer -- in main or init
+	void setAdamAsOptimizer(double lr = 0.001, double beta1 = 0.9, double beta2 = 0.999, double eps = 1e-8, double weight_decay = 0);
+	// layer -- in init
+	GPointer getLayer(const QString& name);
 	void addLinear(const QString& name, size_t I, size_t O);
 	void addReLU(const QString& name);
 	void addConv2D(const QString& name, size_t H, size_t W, size_t I, size_t O, 
@@ -55,8 +61,7 @@ public:
 	void addFlatten(const QString& name);
 	void addAdd(const QString& name);
 	void addBatchNorm(const QString& name, size_t C, float momentum, float eps);
-	GPointer getLayer(const QString& name);
-	QPair<Graph, QHash<QString, GPointer>> getGraphData();
+	// run -- in main
 	void run();
 private:
 	void buildGraph();
@@ -68,14 +73,17 @@ private:
 private:
 	Graph graph;
 	QHash<QString, GPointer> layers;
-	QHash<QString, QString> lossConfig;
-	QString defaultLoss;
-	QString optimizerName;
+	//QHash<QString, QString> lossConfig;
+	QHash<QString, NameAndConfig> lossFunctionNameAndConfig;
+	NameAndConfig defaultLossAndConfig;
+	//QString defaultLoss;
+	NameAndConfig optimizerWithConfig;
 	QHash<QString, Tensor> dataSet;
 	QHash<QString, Tensor> testset;
 	size_t batchsize;
 	bool isBuilded;
 	double ratio;
+	std::function<void(const QString&)> outputFunc;
 };
 /*
 // 使用者代码示例

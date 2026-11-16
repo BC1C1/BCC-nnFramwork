@@ -21,7 +21,7 @@ public:
 	QVector<APointer> parseAllDefines();
 	QStringList getAllPortNames();
 	QStringList getIntermediateVars();
-	QString getOptimizerName() { return optimizerName; }
+	QString getOptimizerName() { return optimizerWithConfig.name; }
 
 private:
 	QVector<GPointer> generateOpList();
@@ -36,8 +36,8 @@ public:
 private:
 	Graph graph;
 	QHash<QString, GPointer> ops;
-	QHash<QString, QString> lossConfig;
-	QString optimizerName;
+	QHash<QString, NameAndConfig> lossConfig;
+	NameAndConfig optimizerWithConfig;
 	QStringList portNameList;
 };
 

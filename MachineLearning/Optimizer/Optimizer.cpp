@@ -1,5 +1,13 @@
 #include "Optimizer.h"
 
+Optimizer::Optimizer(const QVariantHash& config) : t(0) {
+	learning_rate = config["lr"].toDouble();
+	b1 = config["beta1"].toFloat();
+	b2 = config["beta2"].toFloat();
+	epsilon = config["eps"].toFloat();
+	weight_decay = config["wd"].toFloat();
+}
+
 void Optimizer::step()
 {
 	t++;
@@ -29,7 +37,7 @@ void Optimizer::step()
 			}
 			case OptimizerConfig::ADAMW: {
 				launchAdamWUpdateKernel(w.data_gpu(), g.data_gpu(), m.data_gpu(), v.data_gpu(), w.size(),
-					learning_rate, b1, b2, epsilon, t, inv_bc1, inv_bc2, 5e-2);
+					learning_rate, b1, b2, epsilon, t, inv_bc1, inv_bc2, weight_decay);
 				break;
 			}
 			default:

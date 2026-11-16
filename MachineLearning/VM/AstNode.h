@@ -231,11 +231,11 @@ public:
 class LossFuntionDefineANode : public ANode
 {
 public:
-	LossFuntionDefineANode(const QString& lossName, const QString& outputName);
+	LossFuntionDefineANode(const QString& lossName, const QString& outputName, const QVariantHash& config);
 	virtual QJsonObject toJson() const override;
 	virtual QVector<APointer> expand() override;
 	QString lossName;
-	QString outputName;
+	QVariantHash config;
 };
 
 class LossFunctionCallANode : public ANode
@@ -252,11 +252,11 @@ public:
 class OptimizerDefineANode : public ANode
 {
 public:
-	OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames);
+	OptimizerDefineANode(const QString& optimizerName, QStringList&& operatorNames, const QVariantHash& optimizerConfig);
 	virtual QJsonObject toJson() const override;
 	virtual QVector<APointer> expand() override;
 	QString optimizerName;
-	QStringList operatorNames;
+	QVariantHash optimizerConfig;
 };
 
 class OptimizerCallANode : public ANode

@@ -33,6 +33,11 @@ void Core::clearAll() {
 	isCompile = false;
 }
 
+void Core::setOutputFunc(std::function<void(const QString&)> func)
+{
+	interpreter.setOutputFunc(func);
+}
+
 void Core::run() {
 	if (!isCompile) compile();
 	interpreter.setCode(compiler.getCodes());

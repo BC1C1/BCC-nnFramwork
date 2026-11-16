@@ -37,6 +37,8 @@ Optimizer/SGD.h
 Model/Model.cpp
 Model/Model.h
 config/SuperParam.h
+Dao/TableBuilder.h
+Dao/TableBuilder.cpp
 Dao/DataReader.cpp
 Dao/DataReader.h
 Dao/DataReader_CIFAR.h

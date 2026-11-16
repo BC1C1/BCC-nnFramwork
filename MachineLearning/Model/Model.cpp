@@ -2,7 +2,16 @@
 
 Model::Model() : batchsize(16), isBuilded(false), ratio(0.2) {}
 
-void Model::setOptimizer(const QString& optimizerName) { this->optimizerName = optimizerName; }
+void Model::setAdamAsOptimizer(double lr, double beta1, double beta2, double eps, double weight_decay)
+{
+	auto& config = optimizerWithConfig.config;
+	optimizerWithConfig.name = "Adam";
+	config["lr"] = lr;
+	config["beta1"] = beta1;
+	config["beta2"] = beta2;
+	config["eps"] = eps;
+	config["wd"] = weight_decay;
+}
 
 void Model::setBatchsize(size_t newSize) { batchsize = newSize; }
 
@@ -35,12 +44,20 @@ void Model::bindOutputTest(const QString& outputName, const Tensor& outputData)
 	testset[naming::real(outputName)] = outputData;
 }
 
-void Model::bindOutputLoss(const QString& outputName, const QString& lossName) {
-	lossConfig[outputName] = lossName;
+void Model::bindOutputLossForClassification(const QString& outputName, const QString& lossName, double label_smoothing) {
+	QVariantHash config;
+	config["label_smoothing"] = label_smoothing;
+	NameAndConfig lossconfig;
+	lossconfig.config = config;
+	lossconfig.name = lossName;
+	lossFunctionNameAndConfig[outputName] = lossconfig;
 }
 
-void Model::setLossFunction(const QString& lossName) {
-	defaultLoss = lossName;
+void Model::setLossFunctionForClassification(const QString& lossName, double label_smoothing) {
+	defaultLossAndConfig.name = lossName;
+	QVariantHash config;
+	config["label_smoothing"] = label_smoothing;
+	defaultLossAndConfig.config = config;
 }
 
 void Model::setValidRadio(double ratio) {
@@ -130,10 +147,6 @@ GPointer Model::getLayer(const QString& name) {
 	return iter.value();
 }
 
-QPair<Graph, QHash<QString, GPointer>> Model::getGraphData() {
-	return qMakePair<Graph, QHash<QString, GPointer>>(graph, layers);
-}
-
 void Model::run() {
 	// 建图
 	buildGraph();
@@ -142,9 +155,9 @@ void Model::run() {
 	fillDefaultLossWithCheck();
 	GraphDataConfig config;
 	config.graph = graph;
-	config.lossConfig = lossConfig;
+	config.lossConfig = lossFunctionNameAndConfig;
 	config.ops = layers;
-	config.optimizerName = optimizerName;
+	config.optimizerWithConfig = optimizerWithConfig;
 	config.portNameList = dataSet.keys();
 	FlowBuilder builder(config);
 	declare(builder);
@@ -154,6 +167,7 @@ void Model::run() {
 	core.setAst(builder.integrate());
 	core.setObserver(builder.getObserves());
 	core.compile();
+	core.setOutputFunc(outputFunc);
 	core.run();
 }
 
@@ -208,13 +222,13 @@ void Model::validCheck() {
 void Model::fillDefaultLossWithCheck() {
 	for (const auto& out : graph.outputs) {
 		auto name = out->getName();
-		if (!lossConfig.contains(name)) {
-			if (defaultLoss.isEmpty())
+		if (!lossFunctionNameAndConfig.contains(name)) {
+			if (defaultLossAndConfig.name.isEmpty())
 				throw std::runtime_error("no default loss");
-			lossConfig[name] = defaultLoss;
+			lossFunctionNameAndConfig[name] = defaultLossAndConfig;
 		}
 	}
-	if (lossConfig.size() != graph.outputs.size())
+	if (lossFunctionNameAndConfig.size() != graph.outputs.size())
 		throw std::runtime_error("there is a lossConfig key not in outputs");
 	// 如果有错乱名那么lossConfig.size() > output.size()
 }

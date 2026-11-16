@@ -58,7 +58,7 @@ void Interpreter::run() {
 		case Code::STORE_VAR:			execute_store_var(operand);				break;
 		case Code::STORE_ATTR:			execute_store_attr(operand);			break;
 		case Code::CREATE_OP:			execute_create_op(operand);				break;
-		case Code::CREATE_LOSS:			execute_create_loss();					break;
+		case Code::CREATE_LOSS:			execute_create_loss(operand);			break;
 		case Code::CREATE_OPTIMIZER:	execute_create_optimizer(operand);		break;
 		case Code::FORWARD:				execute_forward(operand);				break;
 		case Code::BACKWARD:			execute_backward(operand);				break;
@@ -320,12 +320,12 @@ void Interpreter::executer_pop()
 	popValue();
 }
 
-void Interpreter::execute_create_loss() {
+void Interpreter::execute_create_loss(QVariant& operand) {
+	auto config = operand.toHash();
+	auto outputName = config["outputName"].toString();
 	auto lossNameObj = popValue();
-	auto outputnameObj = popValue();
 	auto lname = lossNameObj->getValue().toString();
-	auto oname = outputnameObj->getValue().toString();
-	auto obj = makeShared<LossFunctionObject>(lname, oname);
+	auto obj = makeShared<LossFunctionObject>(lname, outputName, config);
 	pushValue(obj);
 }
 
@@ -340,8 +340,10 @@ void Interpreter::execute_create_op(QVariant& operand) {
 
 void Interpreter::execute_create_optimizer(QVariant& operand) {
 	auto optimizerName = popValue();
-	auto obj = makeShared<OptimizerObject>(optimizerName->getValue().toString());
-	for (const auto& name : operand.toStringList()) {
+	QVariantHash config = operand.toHash();
+	auto obj = makeShared<OptimizerObject>(optimizerName->getValue().toString(), config);
+	QStringList namelist = config["operators"].toStringList();
+	for (const auto& name : namelist) {
 		auto op = currEnvir()->getObject(name);
 		obj->addLayer(op);
 	}
@@ -419,13 +421,13 @@ void Interpreter::registerAllBuiltin()
 
 void Interpreter::registerCos()
 {
-	auto param = makeShared<ListObject>(QVector<pointer>{ makeShared<StringObject>("x") });
+	auto param = makeShared<ListObject>(QVector<pointer>{ makeShared<StringObject>("!x") });
 	auto func = makeShared<FunctionObject>("cos", param, nullptr, true, nullptr);
 	currEnvir()->assignHere("cos", func);
 	auto ptr = [](const pointer& self, const pointer& params, const pointer& environment) -> pointer {
 		assert(environment->getType() == MType::Environment);
 		auto env = (Environment*)(environment.get());
-		auto value = env->getObject("x")->asDouble();
+		auto value = env->getObject("!x")->asDouble();
 		return makeShared<FloatObject>(cos(value));
 		};
 	func->cfunc = ptr;
@@ -433,18 +435,21 @@ void Interpreter::registerCos()
 
 void Interpreter::registerPrint()
 {
-	auto param = makeShared<ListObject>(QVector<pointer>{makeShared<StringObject>("expressions")});
+	auto param = makeShared<ListObject>(QVector<pointer>{makeShared<StringObject>("!e")});
 	auto func = makeShared<FunctionObject>("print", param, nullptr, true, nullptr, true);
 	currEnvir()->assignHere("print", func);
-	auto ptr = [](const pointer& self, const pointer& params, const pointer& environment) -> pointer {
+	auto ptr = [=](const pointer& self, const pointer& params, const pointer& environment) -> pointer {
 		assert(environment->getType() == MType::Environment);
 		auto env = (Environment*)(environment.get());
-		auto list = env->getObject("expressions");
+		auto list = env->getObject("!e");
 		auto listobj = (ListObject*)(list.get());
+		QString info = "";
 		for (const auto& s : listobj->getData()) {
 			auto str = s->__str__();
-			std::cout << str->asString().toStdString();
+			//printFunc(str->asString());
+			info.append(str->asString());
 		}
+		printFunc(info);
 		return makeShared<NoneObject>();
 		};
 	func->cfunc = ptr;
