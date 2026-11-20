@@ -16,7 +16,7 @@ using namespace dsl;
 
 // ---------------- dataset switch ----------------
 // CIFAR-100 shares the CIFAR-10 binary layout; only the class count changes.
-constexpr bool kUseCifar100 = false;
+constexpr bool kUseCifar100 = true;
 constexpr size_t kNumClasses = kUseCifar100 ? 100 : 10;
 static const char* kDatasetDir = kUseCifar100
     ? "CIFAR-10-100/cifar-100-binary"
@@ -186,7 +186,7 @@ public:
         Var correct_test("correct_test"), total_test("batch_test");
         builder.addStage(Seq(
             i = 0,
-            epochs = 1,
+            epochs = 200,
             patience = 3,
             noImprove = 0,
             cur_acc = 0.0f,
@@ -304,6 +304,40 @@ public:
     }
 };
 
+class SimpleMLPLanguageModel : public Model {
+public:
+    SimpleMLPLanguageModel() {
+        size_t V = 32;
+        addFlatten("flat");
+        addLinear("l1", 512, 256);
+        addReLU("relu");
+        addLinear("l2", 256, V);
+    }
+    virtual void forward() override {
+        auto x = makeInput("x");
+        auto l1 = getLayer("flat")->forward(x);
+        auto r = getLayer("relu")->forward(l1);
+        auto y = getLayer("l2")->forward(r);
+        addOutput(y, "y");
+    }
+    virtual void declare(FlowBuilder& builder) override {
+        Var epochs("epochs"), epoch("epoch");
+        builder.addStage(Seq(
+            epochs = 100,
+            epoch = 0,
+            While(epoch != epochs).Do(
+                builder.setTrain(true),
+                builder.resetTrainBatch(), // 数据集很小，直接拿整个训练
+                builder.nextTrainBatch(),
+                builder.forward(),
+                builder.backward(),
+                builder.update(),
+                epoch += 1
+            )
+        ));
+    }
+};
+
 int main() {
     DataReader_CIFAR reader(kNumClasses, QString::fromUtf8(kDatasetDir));
     reader.readAll();
@@ -320,12 +354,12 @@ int main() {
     model.setBatchsize(64);
     model.setValidRadio(0.1);
     model.setLossFunctionForClassification("CrossEntropy", 0.1);
-    model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 5e-2);
+    model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 1e-2);
 
     // file
     TableBuilder tableBuilder;
     tableBuilder.setHeader({ "epoch", "learning_rate", "train_loss", "valid_acc", "test_acc"});
-    QString targetPath = "D:\\DSHWS\\ML框架测试\\result\\out.csv";
+    QString targetPath = "D:\\DSHWS\\ML框架测试\\result\\out2.csv";
     auto func = tableBuilder.listen(targetPath);
     model.setPrintCallBack(func);
 
@@ -390,4 +424,104 @@ void dataAugmentation(Tensor& batch, size_t C, size_t H, size_t W,
     augmentShift(batch, C, H, W, maxShift);
     FlipHorizontally(batch, C, H, W, flipProbability);
     cutout(batch, C, H, W, L);
+}
+
+static constexpr int kPadId = 28;
+static constexpr int kBosHId = 29;   // hello world. 的开头
+static constexpr int kBosIId = 30;   // i love you.   的开头
+static constexpr int kSeqLen = 16;
+
+static inline QHash<QChar, int> makeCharToId()
+{
+    QHash<QChar, int> m;
+    for (int i = 0; i < 26; ++i) m[QChar('a' + i)] = i;
+    m[QChar('.')] = 26;
+    m[QChar(' ')] = 27;
+    return m;
+}
+
+// ---------- 训练集 ----------
+// 返回 { input: {23,16}, label: {23,1} }
+std::pair<Tensor, Tensor> GenerateSimpleLMDataset()
+{
+    const auto c2i = makeCharToId();
+
+    struct Sent { QString text; int bosId; };
+    QVector<Sent> sents = {
+        { QStringLiteral("hello world."), kBosHId },   // 12 字符
+        { QStringLiteral("i love you."),  kBosIId },   // 11 字符
+    };
+
+    int N = 0;
+    for (const auto& s : sents) N += s.text.size();     // 23
+
+    QVector<float> hostIn(N * kSeqLen);
+    QVector<float> hostLb(N);
+
+    int r = 0;
+    for (const auto& s : sents) {
+        const QString& t = s.text;
+        const int L = t.size();
+        for (int k = 0; k < L; ++k) {
+            float* in = hostIn.data() + r * kSeqLen;
+            if (k == 0) {
+                // 15 PAD + BOS（BOS 只出现这一次）
+                for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
+                in[kSeqLen - 1] = (float)s.bosId;
+            }
+            else {
+                // 左补 PAD，前 k 个字符靠右对齐
+                for (int j = 0; j < kSeqLen - k; ++j) in[j] = (float)kPadId;
+                for (int j = 0; j < k; ++j)
+                    in[kSeqLen - k + j] = (float)c2i.value(t[j], kPadId);
+            }
+            // label = 第 k+1 个字符
+            hostLb[r] = (float)c2i.value(t[k], kPadId);
+            ++r;
+        }
+    }
+
+    Tensor input = Tensor::zero({ N, kSeqLen });
+    Tensor label = Tensor::zero({ N, 1 });
+
+    cudaMemcpyAsync(input.data(), hostIn.constData(),
+        sizeof(float) * N * kSeqLen, cudaMemcpyHostToDevice, getStream());
+    cudaMemcpyAsync(label.data(), hostLb.constData(),
+        sizeof(float) * N, cudaMemcpyHostToDevice, getStream());
+
+    return { std::move(input), std::move(label) };
+}
+
+// ---------- 测试集 ----------
+// 返回 { input: {2,16}, label: {2,1} }，期望输出 'h' / 'i'
+std::pair<Tensor, Tensor> GenerateSimpleLMTest()
+{
+    const auto c2i = makeCharToId();
+
+    struct Case { int bosId; QChar expect; };
+    QVector<Case> cases = {
+        { kBosHId, QChar('h') },
+        { kBosIId, QChar('i') },
+    };
+
+    const int M = cases.size();
+    QVector<float> hostIn(M * kSeqLen);
+    QVector<float> hostLb(M);
+
+    for (int r = 0; r < M; ++r) {
+        float* in = hostIn.data() + r * kSeqLen;
+        for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
+        in[kSeqLen - 1] = (float)cases[r].bosId;
+        hostLb[r] = (float)c2i.value(cases[r].expect, kPadId);
+    }
+
+    Tensor input = Tensor::zero({ M, kSeqLen });
+    Tensor label = Tensor::zero({ M, 1 });
+
+    cudaMemcpyAsync(input.data(), hostIn.constData(),
+        sizeof(float) * M * kSeqLen, cudaMemcpyHostToDevice, getStream());
+    cudaMemcpyAsync(label.data(), hostLb.constData(),
+        sizeof(float) * M, cudaMemcpyHostToDevice, getStream());
+
+    return { std::move(input), std::move(label) };
 }

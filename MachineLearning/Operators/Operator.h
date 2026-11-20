@@ -2,6 +2,7 @@
 
 #include <qvector.h>
 #include "Tensor.h"
+#include "qsharedpointer.h"
 
 enum class OptimizerConfig {
 	ADAM, ADAMW
@@ -19,9 +20,11 @@ public:
 	Operator(const Operator&) = delete;
 	Operator& operator=(const Operator&) = delete;
 public:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) = 0;
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) = 0;
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) = 0;
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) = 0;
 	virtual QVector<OperatorParam> getParams() = 0;
+	virtual int getInputCount() const = 0;
+	virtual int getOutputCount() const = 0;
 
 	virtual ~Operator() = default;
 };
@@ -52,12 +55,14 @@ public:
 			OperatorParam{ &b, &db, &mb, &vb, OptimizerConfig::ADAM }
 		};
 	}
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		// A is ((N OH OW), (I K K)), kernel is (O, (I K K)), bias is (1, O), 
 		// out is (N, (O OH OW))
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		int N = x.dim(0);
 		//if (x.dim(1) != data.I || x.dim(2) != data.H || x.dim(3) != data.W)
 		//	throw std::runtime_error("The shape of tensor x doesn't match what's expected");
@@ -73,9 +78,9 @@ private:
 			data.I, data.O, data.K);
 		return { ret.view({ N, data.O, data.OH, data.OW }) };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		int N = grad.dim(0);
 		auto dP = grad.view({ N, data.O, data.OH, data.OW });
 		dP = dP.permute({ 0, 2, 3, 1 }).contiguous();
@@ -116,17 +121,18 @@ public:
 				OperatorParam{ &b, &db, &mb, &vb, OptimizerConfig::ADAM }
 		};
 	}
-
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		this->x = x;
 		return { x.matmul(W.transpose()) + b };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		dW = grad.transpose().matmul(x);
 		db = grad.sumCols();
 		return { grad.matmul(W) };
@@ -167,10 +173,12 @@ public:
 			OperatorParam{ &beta, &db, &mb, &vb, OptimizerConfig::ADAM }
 		};
 	}
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		assert(x.dim(1) == config.C);
 
 		std::vector<int> list(x.rank());
@@ -223,9 +231,9 @@ private:
 		}
 	}
 
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		assert(grad.dim(1) == config.C);
 
 		std::vector<int> list(grad.rank());
@@ -289,16 +297,18 @@ class ReLUOp : public Operator
 public:
 	ReLUOp() {}
 	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		forwardCache = Tensor::relu(x);
 		return { forwardCache };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		return { Tensor::relu_b(grad, forwardCache) };
 	}
 private:
@@ -316,10 +326,12 @@ public:
 		if (maxIndex) cudaFreeAsync_throw(maxIndex);
 	}
 	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		if (x.rank() != 4)
 			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
 		int N = x.dim(0);
@@ -336,9 +348,9 @@ private:
 			N, data.C, data.H, data.W, data.K, data.stride, maxIndex);
 		return { ret.view({N, data.C, data.OH, data.OW}) };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		if (grad.rank() != 4)
 			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
 		int N = grad.dim(0);
@@ -362,10 +374,12 @@ public:
 	AvgPool2DOp(const AvgPool2DConfig& config) : config(config) {}
 	virtual ~AvgPool2DOp() override = default;
 	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		if (x.rank() != 4)
 			throw std::runtime_error(
 				"The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
@@ -375,9 +389,9 @@ private:
 			config.padding, config.isCountPad);
 		return { ret };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		if (grad.rank() != 4)
 			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
 		int N = grad.dim(0), C = grad.dim(1);
@@ -396,10 +410,12 @@ public:
 	FlattenOperator() {}
 	virtual ~FlattenOperator() {}
 	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
-		const Tensor& x = *matrixes[0];
+		const Tensor& x = matrixes[0];
 		shape = x.shape();
 		rank = x.rank();
 		if (rank < 2) throw std::runtime_error("Tensors with a rank less than two can't be flattened");
@@ -409,9 +425,9 @@ private:
 		}
 		return { x.view({ (int)x.dim(0), c }) };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		std::vector<int> s(rank);
 		for (int i = 0; i < rank; i++)
 			s[i] = shape[i];
@@ -428,16 +444,93 @@ public:
 	AddOp() {}
 	virtual ~AddOp() {}
 	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 2; }
+	virtual int getOutputCount() const override { return 1; }
 private:
-	virtual QVector<Tensor> forward(const QVector<Tensor*>& matrixes, bool isTrain) override {
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 2);
-		const Tensor& x1 = *matrixes[0];
-		const Tensor& x2 = *matrixes[1];
+		const Tensor& x1 = matrixes[0];
+		const Tensor& x2 = matrixes[1];
 		return { x1 + x2 };
 	}
-	virtual QVector<Tensor> backward(const QVector<Tensor*>& matrixes) override {
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
-		const Tensor& grad = *matrixes[0];
+		const Tensor& grad = matrixes[0];
 		return { grad.clone(), grad.clone() };
 	}
+};
+
+class CompositeOp : public Operator
+{
+public:
+	CompositeOp() {}
+public:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == externalSlots.size());
+		QVector<Tensor> slots_(slotCount);
+		for (int i = 0; i < matrixes.size(); i++)
+			slots_[externalSlots[i]] = matrixes[i];
+		for (const Step& s : steps) {
+			QVector<Tensor> ins;
+			for (const InputRef& r : s.inputs) {
+				ins.append(r.external ? slots_[externalSlots[r.index]] : slots_[steps[r.index].outputs[r.port]]);
+			}
+			auto outs = s.op->forward(ins, isTrain);
+			for (int j = 0; j < outs.size(); j++)
+				slots_[s.outputs[j]] = outs[j];
+		}
+		QVector<Tensor> ret;
+		for (int slot : resultSlots)
+			ret.append(slots_[slot]);
+		return ret;
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == resultSlots.size());
+		QVector<Tensor> slots_(slotCount);
+		QVector<bool> has(slotCount, false);
+
+		auto accum = [&](int slot, const Tensor& t) {
+			if (has[slot]) { slots_[slot] += t; }
+			else { slots_[slot] = t; has[slot] = true; }
+			};
+
+		// 还是把变量加载进来
+		for (int i = 0; i < resultSlots.size(); i++) {
+			accum(resultSlots[i], matrixes[i]);
+		}
+		// 反向要反过来执行
+		for (auto iter = steps.rbegin(); iter != steps.rend(); ++iter) {
+			auto& step = (*iter);
+			QVector<Tensor> ins;
+			for (const auto& ou : step.outputs) {
+				ins.append(slots_[ou]);
+			}
+			auto outs = step.op->backward(ins);
+			for (int j = 0; j < step.inputs.size(); j++) {
+				auto& inputref = step.inputs[j];
+				int idx = inputref.external ? externalSlots[inputref.index] : steps[inputref.index].outputs[inputref.port];
+				accum(idx, outs[j]);
+			}
+		}
+		QVector<Tensor> ret;
+		for (int slot : externalSlots)
+			ret.append(slots_[slot]);
+		return ret;
+	}
+	;
+public:
+	struct InputRef {
+		bool external;
+		int index;
+		int port;
+	};
+	struct Step {
+		QSharedPointer<Operator> op;
+		QVector<InputRef> inputs;
+		QVector<int> outputs;
+	};
+	QVector<Step> steps;
+	QVector<int> externalSlots;
+	QVector<int> resultSlots;
+	int slotCount = 0;
 };

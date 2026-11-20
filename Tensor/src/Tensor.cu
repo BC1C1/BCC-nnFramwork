@@ -1217,13 +1217,12 @@ void conv2DGemmTiledKernel(const float* __restrict__ A,
 	const size_t m0 = (size_t)blockIdx.y * BM;
 	const size_t n0 = (size_t)blockIdx.x * BN;
 
-	const bool aligned = (IKK & 3) == 0;   // 唯一判决
+	const bool aligned = (IKK & 3) == 0;
 
 	float acc[TM][TN] = {};
 
 	for (size_t k0 = 0; k0 < IKK; k0 += BK) {
 		if (aligned) {
-			// ---- float4 路径（原代码，不动）----
 #pragma unroll
 			for (int f = tid; f < A_F4; f += NTHREADS) {
 				int m = f / (BK / 4), k4 = f % (BK / 4);
@@ -1246,7 +1245,6 @@ void conv2DGemmTiledKernel(const float* __restrict__ A,
 			}
 		}
 		else {
-			// ---- 标量路径：按元素搬，无对齐要求 ----
 #pragma unroll
 			for (int f = tid; f < BM * BK; f += NTHREADS) {
 				int m = f / BK, kk = f % BK;
@@ -1262,7 +1260,6 @@ void conv2DGemmTiledKernel(const float* __restrict__ A,
 		}
 		__syncthreads();
 
-		// ---- MAC：与原来完全一致 ----
 #pragma unroll
 		for (int k = 0; k < BK; ++k) {
 			float ra[TM], rb[TN];
@@ -1279,7 +1276,6 @@ void conv2DGemmTiledKernel(const float* __restrict__ A,
 		__syncthreads();
 	}
 
-	// ---- epilogue：不动 ----
 #pragma unroll
 	for (int j = 0; j < TN; ++j)
 #pragma unroll

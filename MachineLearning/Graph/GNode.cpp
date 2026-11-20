@@ -46,7 +46,7 @@ VariableNode::VariableNode(const QString& n) : GNode(GNodeType::Variable) {
 LinearOperatorNode::LinearOperatorNode(size_t I, size_t O) : GNode(GNodeType::LinearOp), I(I), O(O) {}
 
 Conv2DOperatorNode::Conv2DOperatorNode(size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding)
-	: GNode(GNodeType::Conv2DOp), H(H), W(W), I(I), O(O),
+	: GNode(GNodeType::Conv2DOp, FusionRole::Producer), H(H), W(W), I(I), O(O),
 	OH((H + 2 * padding - K) / stride + 1),
 	OW((W + 2 * padding - K) / stride + 1), K(K), stride(stride), padding(padding)
 {
@@ -69,7 +69,7 @@ AddOpGNode::AddOpGNode() : GNode(GNodeType::AddOp)
 }
 
 BatchNormGNode::BatchNormGNode(size_t C, float m, float eps)
-	: GNode(GNodeType::BatchNorm), C(C), m(m), eps(eps)
+	: GNode(GNodeType::BatchNorm, FusionRole::Normalizer), C(C), m(m), eps(eps)
 {
 }
 

@@ -13,15 +13,21 @@ enum class GNodeType {
 	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, AvgPool2DOp, FlattenOp, AddOp, BatchNorm
 };
 
+enum class FusionRole { 
+	None, Producer, Normalizer, Activation, Elementwise 
+};
+
 class GNode : public QEnableSharedFromThis<GNode>
 {
 public:
 	using GPointer = QSharedPointer<GNode>;
 public:
-	GNode(GNodeType type) : type(type) {}
+	GNode(GNodeType type, FusionRole role = FusionRole::None) : type(type), role(role) {}
 	virtual ~GNode() = default;
 	virtual GNodeType getType() { return type; }
 	virtual void setName(const QString& name) = 0;
+	//virtual int getInputCount() const = 0;
+	//virtual int getOutputCount() const = 0;
 	GPointer forward(const QVector<GPointer>& inputs);
 	GPointer forward(GPointer input);
 	GPointer forward(GPointer inputA, GPointer inputB);
@@ -30,10 +36,12 @@ public:
 	QVector<QWeakPointer<GNode>>& getInputs() { return inputs; }
 	QVector<GPointer>& getNexts() { return nexts; }
 	virtual QString getName() const = 0;
+	FusionRole getRole() const { return role; }
 private:
 	GNodeType type;
 	QVector<GPointer> nexts;
 	QVector<QWeakPointer<GNode>> inputs;
+	FusionRole role;
 };
 
 using GPointer = GNode::GPointer;
@@ -73,7 +81,7 @@ public:
 class ReluOperatorNode : public GNode
 {
 public:
-	ReluOperatorNode() : GNode(GNodeType::ReLUOp) {}
+	ReluOperatorNode() : GNode(GNodeType::ReLUOp, FusionRole::Activation) {}
 	virtual void setName(const QString& name) { this->name = name; }
 	virtual QString getName() const override { return name; }
 	QString name;

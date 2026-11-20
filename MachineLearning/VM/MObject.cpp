@@ -90,10 +90,10 @@ pointer OperatorObject::forward(const pointer& list) {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
 	auto s = l->getData().size();
-	QVector<Tensor*> d;
+	QVector<Tensor> d;
 	for (int i = 0; i < s - 1; i++) {
 		assert(l->getData()[i]->getType() == MType::Tensor);
-		d.append(((TensorObject*)(l->getData()[i].get()))->tensor_ptr());
+		d.append(((TensorObject*)(l->getData()[i].get()))->asTensor());
 	}
 	auto ret = op->forward(d, l->getData()[s - 1]->asBool());
 	QVector<pointer> rlist;
@@ -106,10 +106,10 @@ pointer OperatorObject::backward(const pointer& list)
 {
 	assert(list->getType() == MType::List);
 	auto l = (ListObject*)(list.get());
-	QVector<Tensor*> d;
+	QVector<Tensor> d;
 	for (auto& p : l->getData()) {
 		assert(p->getType() == MType::Tensor);
-		d.append(((TensorObject*)(p.get()))->tensor_ptr());
+		d.append(((TensorObject*)(p.get()))->asTensor());
 	}
 	auto ret = op->backward(d);
 	QVector<pointer> rlist;

@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
+#include "iostream"
 
 namespace {
 
@@ -172,5 +173,7 @@ bool TableBuilder::appendBufferToFile(QString* error)
 
 bool TableBuilder::save(QString* error)
 {
-    return appendBufferToFile(error);
+    auto ret = appendBufferToFile(error);
+    std::cout << "finished" << std::endl;
+    return ret;
 }
