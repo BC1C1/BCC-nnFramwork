@@ -37,7 +37,7 @@ public:
 		throw std::runtime_error("no expand");
 	}
 	ANodeType type;
-	virtual void print(bool compact = true) const {
+	virtual void print(bool compact = false) const {
 		QJsonDocument doc(toJson());
 		QByteArray bytes = doc.toJson(
 			compact ? QJsonDocument::Compact : QJsonDocument::Indented);

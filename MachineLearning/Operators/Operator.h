@@ -534,3 +534,120 @@ public:
 	QVector<int> resultSlots;
 	int slotCount = 0;
 };
+
+class EmbeddingOp : public Operator
+{
+public:
+	struct EmbeddingConfig { int V, D; };
+public:
+	EmbeddingOp() {}
+	EmbeddingOp(const EmbeddingConfig& config) : V(config.V), D(config.D) {
+		wordList = Tensor::randn({ V, D });
+		dw = Tensor::zero(V, D);
+		mw = Tensor::zero(V, D);
+		vw = Tensor::zero(V, D);
+	}
+	virtual QVector<OperatorParam> getParams() override { 
+		return {
+			OperatorParam{ &wordList, &dw, &mw, &vw, OptimizerConfig::ADAMW }
+		};
+	}
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		auto& x = matrixes[0];
+		// x is (B, S) wordlist is (V, D)
+		x_ = x;
+		int B = x.dim(0), S = x.dim(1);
+		Tensor result({ B, S, D });
+		launchEmbeddingForward(x.data(), wordList.data(), result.data(), B, S, D);
+		return { result };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto& grad = matrixes[0];
+		// grad is (B, S, D), wordList is (V, D)
+		int B = grad.dim(0), S = grad.dim(1);
+		launchEmbeddingBackward(grad.data(), x_.data(), dw.data(), B, S, D, V);
+		return { Tensor() }; // 注意这里返回空，这里dx也没意义
+	}
+private:
+	Tensor wordList;
+	Tensor dw, mw, vw;
+	Tensor x_;
+	int V, D;
+};
+
+class AttentionOp : public Operator
+{
+public:
+	struct AttentionConfig {};
+public:
+	AttentionOp(const AttentionConfig& config) {}
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+	virtual QVector<OperatorParam> getParams() override {
+		return {
+			{ &Wq, &dq, &mq, &vq, OptimizerConfig::ADAMW },
+			{ &Wk, &dk, &mk, &vk, OptimizerConfig::ADAMW },
+			{ &Wv, &dv, &mv, &vv, OptimizerConfig::ADAMW }
+		};
+	}
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		x = matrixes[0];
+		int B = x.dim(0), S = x.dim(1), D = x.dim(2);
+		reshape(D);
+		// x is (B, S, D)
+		Q = x.matmul(Wq);
+		K = x.matmul(Wk);
+		V = x.matmul(Wv);
+		auto Z_raw = Q.matmul(K.transpose());
+		launchMaskWithScaleInplace(Z_raw.data(), 1.0f / sqrtf(D), S, S, B);
+		launchSoftmaxInplace(Z_raw.data(), B * S, S);
+		P = Z_raw;
+		return { P.matmul(V) };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto& grad = matrixes[0];
+		int B = grad.dim(0), S = grad.dim(1);
+		auto dV = P.transpose().matmul(grad);
+		auto dP = grad.matmul(V.transpose());
+		auto dZ = P * (dP - (dP * P).view({ B * S, S }).sumRows().view({ B, S, 1 }));
+		dZ = dZ * (1.0f / sqrtf(D));
+		auto dQ = dZ.matmul(K);
+		auto dK = dZ.transpose().matmul(Q);
+		auto dx = dQ.matmul(Wq.transpose()) + dK.matmul(Wk.transpose()) + dV.matmul(Wv.transpose());
+		dq = x.transpose().matmul(dQ).view({ B, D * D }).sumCols().view({ D, D });
+		dk = x.transpose().matmul(dK).view({ B, D * D }).sumCols().view({ D, D });
+		dv = x.transpose().matmul(dV).view({ B, D * D }).sumCols().view({ D, D });
+		return { dx };
+	}
+private:
+	void reshape(int D) {
+		if (this->D != D) {
+			this->D = D;
+			Wq = Tensor::randn({ D, D });
+			Wk = Tensor::randn({ D, D });
+			Wv = Tensor::randn({ D, D });
+			dq = Tensor::zero({ D, D });
+			dk = Tensor::zero({ D, D });
+			dv = Tensor::zero({ D, D });
+			mq = Tensor::zero({ D, D });
+			mk = Tensor::zero({ D, D });
+			mv = Tensor::zero({ D, D });
+			vq = Tensor::zero({ D, D });
+			vk = Tensor::zero({ D, D });
+			vv = Tensor::zero({ D, D });
+		}
+	}
+private:
+	int D = 0;
+	Tensor Wq, Wk, Wv;
+	Tensor dq, dk, dv, mq, mk, mv, vq, vk, vv;
+	Tensor x, P, Q, K, V;
+};

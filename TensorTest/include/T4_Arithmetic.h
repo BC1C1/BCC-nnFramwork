@@ -349,6 +349,33 @@ inline void t4_12()
     expectVec(download(a), want, kExactTol, "operator+= 应当就地修改左操作数");
 }
 
+// ---------------------------------------------------------------------------
+// T4.13 iadd 的广播：{4,5} += {1,5}
+//
+// T4.11 只测了同形状。iadd 的实现里**没有 broadcastTo**——它是
+// contiguous + 一维加法，长度直接取左边的 numel。右边形状更小的时候，
+// 就会按左边的长度去读右边，越界。
+// ---------------------------------------------------------------------------
+inline void t4_13()
+{
+    printf("-- T4.13 iadd 广播：{4,5} += {1,5}\n");
+    Tensor a = makeShaped({ 4, 5 }, 91);
+    Tensor b = makeShaped({ 1, 5 }, 92);
+    const std::vector<float> ha = download(a);
+    const std::vector<float> hb = download(b);
+
+    Tensor c = a;
+    c += b;
+    if (!runAndCheck("iadd broadcast")) { T_CHECK(false, "T4.13: kernel 失败"); return; }
+
+    std::vector<float> want(ha.size());
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 5; ++j)
+            want[(size_t)i * 5 + j] = ha[(size_t)i * 5 + j] + hb[(size_t)j];
+
+    expectVec(download(c), want, kFloatTol, "iadd 广播");
+}
+
 inline void runT4()
 {
     t4_1();
@@ -363,6 +390,7 @@ inline void runT4()
     t4_10();
     t4_11();
     t4_12();
+    t4_13();
 }
 
 } // namespace tt

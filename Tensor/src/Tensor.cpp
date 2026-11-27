@@ -1,15 +1,17 @@
 #include "Tensor.h"
 
-Tensor Tensor::broadcastTo(const View& target) const
+Tensor Tensor::broadcastTo(const View& target, int ignoreTail) const
 {
     Tensor ret(*this);
-    ret.view_ = view_.broadcastTo(target);
+    ret.view_ = view_.broadcastTo(target, ignoreTail);
     return ret;
 }
 
 Tensor Tensor::transpose() const
 {
-    return permute({ 1, 0 });
+    Tensor ret(*this);
+    ret.view_ = view_.transpose();
+    return ret;
 }
 
 int Tensor::rows() const {
@@ -27,12 +29,17 @@ int Tensor::cols() const
 
 bool Tensor::isTransposed() const
 {
-    return rank() == 2 && strides()[0] == 1 && strides()[1] == shape()[0];
+    return view_.isTransposed();
+}
+
+Tensor Tensor::noInitLike(const View& other)
+{
+    return Tensor(other.getShape(), other.getRank());
 }
 
 Tensor Tensor::noInitLike(const Tensor& other)
 {
-    return Tensor(other.shape(), other.rank());
+    return noInitLike(other.getView());
 }
 
 Tensor Tensor::zero(std::initializer_list<int> shape)
@@ -80,18 +87,25 @@ Tensor Tensor::add(const Tensor& A, const Tensor& B)
 
 Tensor Tensor::sub(const Tensor& A, const Tensor& B)
 {
-    if (A.isMatrix() && B.isMatrix()) {
-        auto a = A.contiguous();
-        auto b = B.contiguous();
-        auto row = a.dim(0);
-        auto col = a.dim(1);
-        assert(b.dim(0) == row);
-        assert(b.dim(1) == col);
-        Tensor ret(row, col);
-        launchSub(a.data(), b.data(), ret.data(), row * col);
-        return ret;
+    // 如果形状相同且连续，走最简单的模式
+    if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
+        Tensor C(A.shape(), A.rank());
+        launchSub(A.data(), B.data(), C.data(), A.size());
+        return C;
     }
-    throw std::runtime_error("TODO:");
+    View targetView = A.view_.broadcastShape(B.view_);
+    if (!targetView.isValid())
+        throw std::runtime_error("cannot broadcast");
+    auto a = A.broadcastTo(targetView);
+    auto b = B.broadcastTo(targetView);
+    Tensor C(targetView.getShape(), targetView.getRank());
+    if (a.isMatrix() && b.isMatrix()) {
+        launchSub2dBroadcast(a.data(), b.data(), C.data(),
+            C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
+        return C;
+    }
+    launchSubBroadcast(a.data(), b.data(), C.data(), a.rank(), C.strides(), a.strides(), b.strides(), C.size());
+    return C;
 }
 
 Tensor Tensor::scaleMul(const Tensor& A, float value)
@@ -141,44 +155,77 @@ Tensor Tensor::elementwiseMul(const Tensor& A, const Tensor& B)
 
 Tensor Tensor::matmul(const Tensor& A, const Tensor& B)
 {
-    if (A.isMatrix() && B.isMatrix()) {
-        auto M = A.dim(0);
-        auto K = A.dim(1);
-        auto N = B.dim(1);
-        assert(K == B.dim(0));
-        if (!A.isTransposed()) {
-            if (!B.isTransposed()) {
-                auto N = B.dim(1);
-                assert(B.dim(0) == K);
-                Tensor ret(M, N);
-                launchMatmulNN(A.data(), B.data(), ret.data(), M, N, K, 64, 64, 16);
-                return ret;
-            }
-            else {
-                Tensor ret(M, N);
-                launchMatmulNT(A.data(), B.data(), ret.data(), M, N, K);
-                return ret;
-            }
+    if (A.rank() < 2 || B.rank() < 2) throw std::runtime_error("only rank >= 2 has matmul");
+
+    auto [Aview, Bview, Cview] = View::broadcastMatmulShape(A.view_, B.view_);
+    auto a = A.broadcastTo(Aview, 2);
+    auto b = B.broadcastTo(Bview, 2);
+    Tensor C = Tensor::noInitLike(Cview);
+
+    int M = a.dim(a.rank() - 2), K = a.dim(a.rank() - 1), N = b.dim(b.rank() - 1);
+    if (K != b.dim(b.rank() - 2)) throw std::runtime_error("dim mismatch"); // 其实广播里检查过了
+    auto batchsize = a.size() / (M * K);
+    int flag = 0;
+    flag += a.isTransposed() ? 2 : 0;
+    flag += b.isTransposed() ? 1 : 0; // 00 NN, 01 NT, 10 TN, 11 TT 
+    for (int i = 0; i < batchsize; i++) {
+        size_t aidx = 0, bidx = 0, r = i;
+        for (int j = a.rank() - 3; j >= 0; --j) {
+            int s = C.shape()[j];
+            int t = r % s;
+            r /= s;
+            aidx += t * a.strides()[j];
+            bidx += t * b.strides()[j];
         }
-        else {
-            if (!B.isTransposed()) {
-                Tensor ret(M, N);
-                if (K > 4 * M && K > 4 * N) {
-                    launchMatmulTNSplitK(A.data(), B.data(), ret.data(), M, N, K, 32);
-                }
-                else {
-                    launchMatmulTN(A.data(), B.data(), ret.data(), M, N, K);
-                }
-                //launchMatmulTNBetter(A.data(), B.data(), ret.data(), M, N, K, 64, 64, 16);
-                return ret;
+        switch (flag)
+        {
+        case 0: {
+            launchMatmulNN(
+                a.data() + aidx, 
+                b.data() + bidx, 
+                C.data() + i * M * N, 
+                M, N, K, 64, 64, 16);
+            break;
+        }
+        case 1: {
+            launchMatmulNT(
+                a.data() + aidx,
+                b.data() + bidx,
+                C.data() + i * M * N,
+                M, N, K);
+            break;
+        }
+        case 2: {
+            if (K > 4 * M && K > 4 * N) {
+                launchMatmulTNSplitK(
+                    a.data() + aidx,
+                    b.data() + bidx,
+                    C.data() + i * M * N,
+                    M, N, K, 32
+                );
             }
             else {
-                auto a = A.contiguous();
-                return matmul(a, B);
+                launchMatmulTN(
+                    a.data() + aidx,
+                    b.data() + bidx,
+                    C.data() + i * M * N,
+                    M, N, K
+                );
             }
+            break;
+        }
+        case 3: {
+            std::cout << "\nwarning: unexcepted route\n" << std::endl;
+            return a.contiguous().matmul(b);
+            break;
+        }
+        default: {
+            throw std::runtime_error("unknown flag code");
+            break;
+        }
         }
     }
-    throw std::runtime_error("TODO:");
+    return C;
 }
 
 Tensor Tensor::relu(const Tensor& input) {
@@ -299,6 +346,11 @@ Tensor Tensor::operator+(const Tensor& other) const
     return Tensor::add(*this, other);
 }
 
+Tensor Tensor::operator-(const Tensor& other) const
+{
+    return Tensor::sub(*this, other);
+}
+
 Tensor& Tensor::operator+=(const Tensor& other)
 {
     Tensor::iadd(*this, other);
@@ -308,6 +360,14 @@ Tensor& Tensor::operator+=(const Tensor& other)
 Tensor Tensor::operator*(const Tensor& other) const
 {
     return Tensor::elementwiseMul(*this, other);
+}
+
+Tensor Tensor::operator*(float value) const
+{
+    // 效率差
+    Tensor temp({ 1 });
+    temp.fill(value);
+    return (*this) * temp;
 }
 
 Tensor Tensor::elementwiseMul(const Tensor& other) const

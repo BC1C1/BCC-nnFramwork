@@ -248,6 +248,16 @@ QVector<APointer> Parser::parseAllDefines() {
 			statements.append(d);
 			break;
 		}
+		case GNodeType::Embedding: {
+			auto obj = (EmbeddingGNode*)(op.get());
+			QString name = "EmbeddingOperator";
+			QVariantHash configData;
+			configData["V"] = obj->V;
+			configData["D"] = obj->D;
+			auto d = makeShared<OperatorDefineANode>(name, obj->name, std::move(configData));
+			statements.append(d);
+			break;
+		}
 		case GNodeType::Variable:
 		default:
 			break;

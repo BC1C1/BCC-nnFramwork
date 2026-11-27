@@ -7,7 +7,9 @@
 #include <mutex>
 #include <cassert>
 #include <array>    
+#include <cuda/std/limits>
 
+constexpr float neg_inf = -cuda::std::numeric_limits<float>::infinity();
 
 inline cudaStream_t& getStream() {
     static cudaStream_t stream = []() {

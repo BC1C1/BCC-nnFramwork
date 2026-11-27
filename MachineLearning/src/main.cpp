@@ -4,6 +4,7 @@
 #include "Compiler.h"
 #include "Model.h"
 #include "DataReader_CIFAR.h"
+#include "LMDatasetGenerator.h"
 #include "cuda.h"
 #include "TableBuilder.h"
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift);
@@ -339,35 +340,48 @@ public:
 };
 
 int main() {
-    DataReader_CIFAR reader(kNumClasses, QString::fromUtf8(kDatasetDir));
-    reader.readAll();
-    auto& input = reader.trainData;
-    auto& target = reader.trainLabel;
-    auto& input_test = reader.testData;
-    auto& target_test = reader.testLabel;
+    //DataReader_CIFAR reader(kNumClasses, QString::fromUtf8(kDatasetDir));
+    //reader.readAll();
+    //auto& input = reader.trainData;
+    //auto& target = reader.trainLabel;
+    //auto& input_test = reader.testData;
+    //auto& target_test = reader.testLabel;
 
-    CifarVGGModel model;
-    model.bindInput("x", input);
-    model.bindOutputTarget("y", target);
-    model.bindInputTest("x", input_test);
-    model.bindOutputTest("y", target_test);
-    model.setBatchsize(64);
-    model.setValidRadio(0.1);
-    model.setLossFunctionForClassification("CrossEntropy", 0.1);
-    model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 1e-2);
+    //CifarVGGModel model;
+    //model.bindInput("x", input);
+    //model.bindOutputTarget("y", target);
+    //model.bindInputTest("x", input_test);
+    //model.bindOutputTest("y", target_test);
+    //model.setBatchsize(64);
+    //model.setValidRadio(0.1);
+    //model.setLossFunctionForClassification("CrossEntropy", 0.1);
+    //model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 1e-2);
 
-    // file
-    TableBuilder tableBuilder;
-    tableBuilder.setHeader({ "epoch", "learning_rate", "train_loss", "valid_acc", "test_acc"});
-    QString targetPath = "D:\\DSHWS\\ML框架测试\\result\\out2.csv";
-    auto func = tableBuilder.listen(targetPath);
-    model.setPrintCallBack(func);
+    //// file
+    //TableBuilder tableBuilder;
+    //tableBuilder.setHeader({ "epoch", "learning_rate", "train_loss", "valid_acc", "test_acc"});
+    //QString targetPath = "D:\\DSHWS\\ML框架测试\\result\\out2.csv";
+    //auto func = tableBuilder.listen(targetPath);
+    //model.setPrintCallBack(func);
+
+    //model.run();
+
+    //tableBuilder.save();
+
+    //return 0;
+    SimpleMLPLanguageModel model;
+    LMDatasetGenerator lm("BOS_Hhello world.BOS_Ii love you.");
+    lm.readAll();                       // 会打印 samples / input dim / classes
+    model.bindInput("x", lm.trainData);
+    model.bindOutputTarget("y", lm.trainLabel);
+    model.bindInputTest("x", lm.testData);
+    model.bindOutputTest("y", lm.testLabel);
+    model.setBatchsize(lm.trainData.rows());
+    model.setValidRadio(0);
+    model.setLossFunctionForClassification("CrossEntropy", 0);
+    model.setAdamAsOptimizer();
 
     model.run();
-
-    tableBuilder.save();
-
-    return 0;
 }
 
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift)
@@ -426,102 +440,102 @@ void dataAugmentation(Tensor& batch, size_t C, size_t H, size_t W,
     cutout(batch, C, H, W, L);
 }
 
-static constexpr int kPadId = 28;
-static constexpr int kBosHId = 29;   // hello world. 的开头
-static constexpr int kBosIId = 30;   // i love you.   的开头
-static constexpr int kSeqLen = 16;
-
-static inline QHash<QChar, int> makeCharToId()
-{
-    QHash<QChar, int> m;
-    for (int i = 0; i < 26; ++i) m[QChar('a' + i)] = i;
-    m[QChar('.')] = 26;
-    m[QChar(' ')] = 27;
-    return m;
-}
-
-// ---------- 训练集 ----------
-// 返回 { input: {23,16}, label: {23,1} }
-std::pair<Tensor, Tensor> GenerateSimpleLMDataset()
-{
-    const auto c2i = makeCharToId();
-
-    struct Sent { QString text; int bosId; };
-    QVector<Sent> sents = {
-        { QStringLiteral("hello world."), kBosHId },   // 12 字符
-        { QStringLiteral("i love you."),  kBosIId },   // 11 字符
-    };
-
-    int N = 0;
-    for (const auto& s : sents) N += s.text.size();     // 23
-
-    QVector<float> hostIn(N * kSeqLen);
-    QVector<float> hostLb(N);
-
-    int r = 0;
-    for (const auto& s : sents) {
-        const QString& t = s.text;
-        const int L = t.size();
-        for (int k = 0; k < L; ++k) {
-            float* in = hostIn.data() + r * kSeqLen;
-            if (k == 0) {
-                // 15 PAD + BOS（BOS 只出现这一次）
-                for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
-                in[kSeqLen - 1] = (float)s.bosId;
-            }
-            else {
-                // 左补 PAD，前 k 个字符靠右对齐
-                for (int j = 0; j < kSeqLen - k; ++j) in[j] = (float)kPadId;
-                for (int j = 0; j < k; ++j)
-                    in[kSeqLen - k + j] = (float)c2i.value(t[j], kPadId);
-            }
-            // label = 第 k+1 个字符
-            hostLb[r] = (float)c2i.value(t[k], kPadId);
-            ++r;
-        }
-    }
-
-    Tensor input = Tensor::zero({ N, kSeqLen });
-    Tensor label = Tensor::zero({ N, 1 });
-
-    cudaMemcpyAsync(input.data(), hostIn.constData(),
-        sizeof(float) * N * kSeqLen, cudaMemcpyHostToDevice, getStream());
-    cudaMemcpyAsync(label.data(), hostLb.constData(),
-        sizeof(float) * N, cudaMemcpyHostToDevice, getStream());
-
-    return { std::move(input), std::move(label) };
-}
-
-// ---------- 测试集 ----------
-// 返回 { input: {2,16}, label: {2,1} }，期望输出 'h' / 'i'
-std::pair<Tensor, Tensor> GenerateSimpleLMTest()
-{
-    const auto c2i = makeCharToId();
-
-    struct Case { int bosId; QChar expect; };
-    QVector<Case> cases = {
-        { kBosHId, QChar('h') },
-        { kBosIId, QChar('i') },
-    };
-
-    const int M = cases.size();
-    QVector<float> hostIn(M * kSeqLen);
-    QVector<float> hostLb(M);
-
-    for (int r = 0; r < M; ++r) {
-        float* in = hostIn.data() + r * kSeqLen;
-        for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
-        in[kSeqLen - 1] = (float)cases[r].bosId;
-        hostLb[r] = (float)c2i.value(cases[r].expect, kPadId);
-    }
-
-    Tensor input = Tensor::zero({ M, kSeqLen });
-    Tensor label = Tensor::zero({ M, 1 });
-
-    cudaMemcpyAsync(input.data(), hostIn.constData(),
-        sizeof(float) * M * kSeqLen, cudaMemcpyHostToDevice, getStream());
-    cudaMemcpyAsync(label.data(), hostLb.constData(),
-        sizeof(float) * M, cudaMemcpyHostToDevice, getStream());
-
-    return { std::move(input), std::move(label) };
-}
+//static constexpr int kPadId = 28;
+//static constexpr int kBosHId = 29;   // hello world. 的开头
+//static constexpr int kBosIId = 30;   // i love you.   的开头
+//static constexpr int kSeqLen = 16;
+//
+//static inline QHash<QChar, int> makeCharToId()
+//{
+//    QHash<QChar, int> m;
+//    for (int i = 0; i < 26; ++i) m[QChar('a' + i)] = i;
+//    m[QChar('.')] = 26;
+//    m[QChar(' ')] = 27;
+//    return m;
+//}
+//
+//// ---------- 训练集 ----------
+//// 返回 { input: {23,16}, label: {23,1} }
+//std::pair<Tensor, Tensor> GenerateSimpleLMDataset()
+//{
+//    const auto c2i = makeCharToId();
+//
+//    struct Sent { QString text; int bosId; };
+//    QVector<Sent> sents = {
+//        { QStringLiteral("hello world."), kBosHId },   // 12 字符
+//        { QStringLiteral("i love you."),  kBosIId },   // 11 字符
+//    };
+//
+//    int N = 0;
+//    for (const auto& s : sents) N += s.text.size();     // 23
+//
+//    QVector<float> hostIn(N * kSeqLen);
+//    QVector<float> hostLb(N);
+//
+//    int r = 0;
+//    for (const auto& s : sents) {
+//        const QString& t = s.text;
+//        const int L = t.size();
+//        for (int k = 0; k < L; ++k) {
+//            float* in = hostIn.data() + r * kSeqLen;
+//            if (k == 0) {
+//                // 15 PAD + BOS（BOS 只出现这一次）
+//                for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
+//                in[kSeqLen - 1] = (float)s.bosId;
+//            }
+//            else {
+//                // 左补 PAD，前 k 个字符靠右对齐
+//                for (int j = 0; j < kSeqLen - k; ++j) in[j] = (float)kPadId;
+//                for (int j = 0; j < k; ++j)
+//                    in[kSeqLen - k + j] = (float)c2i.value(t[j], kPadId);
+//            }
+//            // label = 第 k+1 个字符
+//            hostLb[r] = (float)c2i.value(t[k], kPadId);
+//            ++r;
+//        }
+//    }
+//
+//    Tensor input = Tensor::zero({ N, kSeqLen });
+//    Tensor label = Tensor::zero({ N, 1 });
+//
+//    cudaMemcpyAsync(input.data(), hostIn.constData(),
+//        sizeof(float) * N * kSeqLen, cudaMemcpyHostToDevice, getStream());
+//    cudaMemcpyAsync(label.data(), hostLb.constData(),
+//        sizeof(float) * N, cudaMemcpyHostToDevice, getStream());
+//
+//    return { std::move(input), std::move(label) };
+//}
+//
+//// ---------- 测试集 ----------
+//// 返回 { input: {2,16}, label: {2,1} }，期望输出 'h' / 'i'
+//std::pair<Tensor, Tensor> GenerateSimpleLMTest()
+//{
+//    const auto c2i = makeCharToId();
+//
+//    struct Case { int bosId; QChar expect; };
+//    QVector<Case> cases = {
+//        { kBosHId, QChar('h') },
+//        { kBosIId, QChar('i') },
+//    };
+//
+//    const int M = cases.size();
+//    QVector<float> hostIn(M * kSeqLen);
+//    QVector<float> hostLb(M);
+//
+//    for (int r = 0; r < M; ++r) {
+//        float* in = hostIn.data() + r * kSeqLen;
+//        for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
+//        in[kSeqLen - 1] = (float)cases[r].bosId;
+//        hostLb[r] = (float)c2i.value(cases[r].expect, kPadId);
+//    }
+//
+//    Tensor input = Tensor::zero({ M, kSeqLen });
+//    Tensor label = Tensor::zero({ M, 1 });
+//
+//    cudaMemcpyAsync(input.data(), hostIn.constData(),
+//        sizeof(float) * M * kSeqLen, cudaMemcpyHostToDevice, getStream());
+//    cudaMemcpyAsync(label.data(), hostLb.constData(),
+//        sizeof(float) * M, cudaMemcpyHostToDevice, getStream());
+//
+//    return { std::move(input), std::move(label) };
+//}

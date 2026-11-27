@@ -14,7 +14,11 @@ extern "C" {
 	void launchAddInPlace1D(float* ga, float* gb, size_t n);
 	void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
 		int as0, int as1, int bs0, int bs1);
+	void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+		int as0, int as1, int bs0, int bs1);
 	void launchAddBroadcast(float* ga, float* gb, float* gc,
+		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
+	void launchSubBroadcast(float* ga, float* gb, float* gc,
 		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
 	void launchSub(float* ga, float* gb, float* gc, size_t n);
 	void launchSubInPlace(float* ga, float* gb, size_t n);
@@ -26,12 +30,20 @@ extern "C" {
 	void launchElementwiseMulInPlace(float* ga, float* gb, size_t n);
 	void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
 		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
-	void launchMatmulNN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K,
+	void launchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K,
 		size_t BM, size_t BN, size_t BK);
-	void launchMatmulNT(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
-	void launchMatmulTN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K);
+	void launchBatchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
+		size_t K, size_t BM, size_t BN, size_t BK, size_t times);
+	void launchMatmulNT(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K);
+	void launchBatchMatmulNT(const float* ga, const float* gb, float* gc, size_t M, size_t N,
+		size_t K, size_t times);
+	void launchMatmulTN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K);
+	void launchBatchMatmulTN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
+		size_t K, size_t times);
 	void launchMatmulTNSplitK(const float* ga, const float* gb, float* gc,
 		int M, int N, int K, int splits);
+	void launchBatchMatmulTNSplitK(const float* ga, const float* gb, float* gc,
+		size_t M, size_t N, size_t K, size_t splits, size_t times);
 	void launchMatmulTNBetter(float* ga, float* gb, float* gc,
 		size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK);
 	void launchSumRows(float* ga, float* gb, size_t M, size_t N);
@@ -44,6 +56,8 @@ extern "C" {
 	void launchSliceRowsByIndex(float* ga, float* gb, size_t M, size_t N, size_t count, const size_t* idx);
 	void launchFillNormal(float* dst, size_t n, float mean, float scale);
 	void launchFillUniform(float* dst, size_t n);
+	void launchMaskWithScaleInplace(float* in, float scale, size_t lq, size_t lk, size_t batchDim);
+	void launchSoftmaxInplace(float* in, size_t batchDim, size_t lk);
 	void launchShiftImg(float* ga, float* gb,
 		size_t N, size_t C, size_t H, size_t W, const float* random_list, int maxShift);
 	void launchFlipHorizontally(float* in, float* out,
@@ -84,6 +98,10 @@ extern "C" {
 		size_t ksize, size_t stride, size_t padding, bool isCountPadding);
 	void launchMaxPool2DBackward(float* grad, float* dX, size_t N, size_t C, size_t H, size_t W,
 		size_t ksize, size_t stride, size_t* maxIndex);
+	void launchEmbeddingForward(const float* x, const float* w, float* result, size_t B, size_t S,
+		size_t D);
+	void launchEmbeddingBackward(const float* grad, const float* x, float* dw, size_t B,
+		size_t S, size_t D, size_t V);
 	// kernel for lossfunction
 	double launchMSELossForward(float* pred, float* real, size_t M, size_t N);
 	void launchMSELossBackwardKernel(float* pred, float* real, float* out, size_t M, size_t N);

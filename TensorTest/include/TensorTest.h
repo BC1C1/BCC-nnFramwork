@@ -41,6 +41,8 @@
 #include "T14_MatmulBench.h"
 #include "T15_LabelSmoothing.h"
 #include "T16_AvgPool.h"
+#include "T17_Attention.h"
+#include "T18_Attention_MultiHead.h"
 
 namespace tt {
 
@@ -79,6 +81,8 @@ inline void runAll()
     runT14();
     runT15();
     runT16();
+    runT17();
+    runT18();
 }
 
 } // namespace tt

@@ -119,6 +119,25 @@ extern "C" void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, 
 	add2dBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, as0, as1, bs0, bs1);
 }
 
+// sub 2d broadcast kernel
+__global__ void sub2dBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	size_t M, size_t N, int as0, int as1, int bs0, int bs1) {
+	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= M || j >= N) return;
+	gc[i * N + j] = ga[i * as0 + j * as1] - gb[i * bs0 + j * bs1];
+}
+
+extern "C" void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+	int as0, int as1, int bs0, int bs1) {
+	dim3 threads = { 16, 16 };
+	dim3 blocks = {
+		static_cast<unsigned int>((threads.x + N - 1) / threads.x),
+		static_cast<unsigned int>((threads.y + M - 1) / threads.y)
+	};
+	sub2dBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, as0, as1, bs0, bs1);
+}
+
 // add broadcast kernel
 __global__ void addBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
 	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
@@ -140,6 +159,29 @@ extern "C" void launchAddBroadcast(float* ga, float* gb, float* gc,
 	unsigned int threads = 256;
 	unsigned int blocks = (threads + total - 1) / threads;
 	addBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
+}
+
+// sub broadcast kernel
+__global__ void subBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= total) return;
+	int aidx = 0, bidx = 0, r = i;
+	for (int k = 0; k < rank; k++) {
+		int s = cs[k];
+		int t = r / s;
+		r %= s;
+		aidx += t * as[k];
+		bidx += t * bs[k];
+	}
+	gc[i] = ga[aidx] - gb[bidx];
+}
+
+extern "C" void launchSubBroadcast(float* ga, float* gb, float* gc,
+	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + total - 1) / threads;
+	subBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
 }
 
 // sub kernel
@@ -263,7 +305,7 @@ extern "C" void launchElementwiseMulInPlace(float* ga, float* gb, size_t n) {
 }
 
 // matmul_nn kernel
-__global__ void matmulNNKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+__global__ void matmulNNKernel(const float* __restrict__ ga, const float* __restrict__ gb, float* __restrict__ gc,
 	size_t M, size_t N, size_t K, const size_t BM, const size_t BN, const size_t BK) {
 	assert(BK % 4 == 0);
 	constexpr int reg_row = 2; constexpr int reg_col = 2; constexpr int reg_K = 4;
@@ -333,7 +375,7 @@ __global__ void matmulNNKernel(float* __restrict__ ga, float* __restrict__ gb, f
 		}
 }
 
-extern "C" void launchMatmulNN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K,
+extern "C" void launchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K,
 	size_t BM, size_t BN, size_t BK) {
 	constexpr unsigned kRegRow = 2, kRegCol = 2;
 	dim3 threads = { (unsigned)BN / kRegCol, (unsigned)BM / kRegRow };
@@ -342,7 +384,14 @@ extern "C" void launchMatmulNN(float* ga, float* gb, float* gc, size_t M, size_t
 	matmulNNKernel << <blocks, threads, sharedSize, getStream() >> > (ga, gb, gc, M, N, K, BM, BN, BK);
 }
 
-__global__ void matmulNTKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+extern "C" void launchBatchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
+	size_t K, size_t BM, size_t BN, size_t BK, size_t times) {
+	for (int t = 0; t < times; t++) {
+		launchMatmulNN(ga + t * M * K, gb + t * K * N, gc + t * M * N, M, N, K, BM, BN, BK);
+	}
+}
+
+__global__ void matmulNTKernel(const float* __restrict__ ga, const float* __restrict__ gb, float* __restrict__ gc,
 	size_t M, size_t N, size_t K) {
 	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
 	unsigned int j = blockIdx.x * blockDim.x + threadIdx.x;
@@ -355,7 +404,7 @@ __global__ void matmulNTKernel(float* __restrict__ ga, float* __restrict__ gb, f
 	gc[i * N + j] = value;
 }
 
-extern "C" void launchMatmulNT(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K) {
+extern "C" void launchMatmulNT(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K) {
 	dim3 threads = { 16, 16 };
 	dim3 blocks = {
 		static_cast<unsigned int>((threads.x + N - 1) / threads.x),
@@ -364,8 +413,15 @@ extern "C" void launchMatmulNT(float* ga, float* gb, float* gc, size_t M, size_t
 	matmulNTKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, K);
 }
 
+extern "C" void launchBatchMatmulNT(const float* ga, const float* gb, float* gc, size_t M, size_t N,
+	size_t K, size_t times) {
+	for (auto t = 0; t < times; t++) {
+		launchMatmulNT(ga + t * M * K, gb + t * K * N, gc + t * M * N, M, N, K);
+	}
+}
+
 // matmul_tn kernel
-__global__ void matmulTNKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
+__global__ void matmulTNKernel(const float* __restrict__ ga, const float* __restrict__ gb, float* __restrict__ gc,
 	size_t M, size_t N, size_t K) {
 	// ga is (K, M), gb is (K, N), gc is (M, N)
 	unsigned int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -378,13 +434,20 @@ __global__ void matmulTNKernel(float* __restrict__ ga, float* __restrict__ gb, f
 	gc[i * N + j] = value;
 }
 
-extern "C" void launchMatmulTN(float* ga, float* gb, float* gc, size_t M, size_t N, size_t K) {
+extern "C" void launchMatmulTN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K) {
 	dim3 threads = { 16, 16 };
 	dim3 blocks = {
 		static_cast<unsigned int>((threads.x + N - 1) / threads.x),
 		static_cast<unsigned int>((threads.y + M - 1) / threads.y)
 	};
 	matmulTNKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, M, N, K);
+}
+
+extern "C" void launchBatchMatmulTN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
+	size_t K, size_t times) {
+	for (auto t = 0; t < times; t++) {
+		launchMatmulTN(ga + t * M * K, gb + t * K * N, gc + t * M * N, M, N, K);
+	}
 }
 
 template<int BM, int BN, int BK>
@@ -480,6 +543,13 @@ extern "C" void launchMatmulTNSplitK(const float* ga, const float* gb, float* gc
 		dim3 th(BN / 4, 64 / 4), blk((N + BN - 1) / BN, (M + 63) / 64, S);
 		const size_t shm = (size_t)(BK * 64 + BK * (BN + 1)) * sizeof(float);
 		matmulTNSplitKKernel<64, 64, 32> << <blk, th, shm, stream >> > (ga, gb, gc, M, N, K, S);
+	}
+}
+
+extern "C" void launchBatchMatmulTNSplitK(const float* ga, const float* gb, float* gc,
+	size_t M, size_t N, size_t K, size_t splits, size_t times) {
+	for (auto t = 0; t < times; t++) {
+		launchMatmulTNSplitK(ga + t * M * K, gb + t * K * N, gc + t * M * N, M, N, K, splits);
 	}
 }
 
@@ -783,6 +853,54 @@ extern "C" void launchFillUniform(float* dst, size_t n) {
 	if (n == 0) return;
 	auto gen = getRandnGenerator();
 	curandGenerateUniform(gen, dst, n);
+}
+
+// mask with scale kernel
+__global__ void maskWithScaleInplaceKernel(float* in, float scale, size_t L_q, size_t L_k, size_t batchDim)
+{
+	// in is (batchdim, Lq, Lk) maybe it is (B H Lq Lk) but it is contiguous so can view to (batchdim, Lq, Lk)
+	// L is big, batchDim = H * B, like 32 * 8 or smaller, L like 2048, 4096
+	unsigned int b = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int q = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int k = blockIdx.x * blockDim.x + threadIdx.x;
+	if (b >= batchDim || q >= L_q || k >= L_k) return;
+	auto idx = b * L_q * L_k + q * L_k + k;
+	in[idx] = q >= k ? in[idx] * scale : neg_inf;
+}
+
+extern "C" void launchMaskWithScaleInplace(float* in, float scale, size_t lq, size_t lk, size_t batchDim)
+{
+	dim3 threads{ 8, 8, 4 };
+	auto dx = static_cast<unsigned int>((threads.x + lk - 1) / threads.x);
+	auto dy = static_cast<unsigned int>((threads.y + lq - 1) / threads.y);
+	auto dz = static_cast<unsigned int>((threads.z + batchDim - 1) / threads.z);
+	dim3 blocks = { dx, dy, dz };
+	maskWithScaleInplaceKernel << <blocks, threads, 0, getStream() >> > (in, scale, lq, lk, batchDim);
+}
+
+// softmax in place
+__global__ void softmaxInplaceKernel(float* in, size_t batchDim, size_t lk)
+{
+	unsigned int b = blockIdx.x * blockDim.x + threadIdx.x;
+	if (b >= batchDim) return;
+	float maxValue = in[b * lk];
+	for (size_t i = 0; i < lk; i++) {
+		maxValue = max(maxValue, in[b * lk + i]);
+	}
+	float e_s = 0;
+	for (size_t i = 0; i < lk; i++) {
+		e_s += exp(in[b * lk + i] - maxValue);
+	}
+	for (size_t i = 0; i < lk; i++) {
+		in[b * lk + i] = exp(in[b * lk + i] - maxValue) / e_s;
+	}
+}
+
+extern "C" void launchSoftmaxInplace(float* in, size_t batchDim, size_t lk)
+{
+	unsigned int threads = 256;
+	unsigned int blocks = (threads + batchDim - 1) / threads;
+	softmaxInplaceKernel << <blocks, threads, 0, getStream() >> > (in, batchDim, lk);
 }
 
 // shift kernel
@@ -1587,6 +1705,55 @@ extern "C" void launchMaxPool2DBackward(float* grad, float* dX, size_t N, size_t
 	unsigned int dz = static_cast<unsigned int>((threads.z + N - 1) / threads.z);
 	dim3 blocks = { dx, dy, dz };
 	maxPool2DBackwardKernel << <blocks, threads, 0, getStream() >> > (grad, dX, N, C, H, W, ksize, stride, OH, OW, maxIndex);
+}
+
+// embedding forward kernel
+__global__ void embeddingForwardKernel(const float* __restrict__ x, const float* __restrict__ w, float* __restrict__ result,
+	size_t B, size_t S, size_t D) {
+	auto b = blockIdx.y * blockDim.y + threadIdx.y;
+	auto s = blockIdx.x * blockDim.x + threadIdx.x;
+	if (b >= B || s >= S) return;
+	// x is (B, S), w is (V, D)
+	auto base = b * S * D + s * D;
+	auto idx = (int)x[b * S + s];
+	for (auto d = 0; d < D; d++) {
+		result[base + d] = w[idx * D + d];
+	}
+}
+
+extern "C" void launchEmbeddingForward(const float* x, const float* w, float* result, size_t B, size_t S,
+	size_t D) {
+	if (B <= 0 || S <= 0 || D <= 0) return;
+	dim3 threads{ 128, 2 };
+	dim3 blocks{
+		static_cast<unsigned int>((threads.x + S - 1) / threads.x),
+		static_cast<unsigned int>((threads.y + B - 1) / threads.y)
+	};
+	embeddingForwardKernel << <blocks, threads, 0, getStream() >> > (x, w, result, B, S, D);
+}
+
+// embedding backward kernel
+__global__ void embeddingBackwardKernel(const float* __restrict__ grad, const float* __restrict__ x, 
+	float* __restrict__ dw, size_t B, size_t S, size_t D) {
+	unsigned int b = blockIdx.z * blockDim.z + threadIdx.z;
+	unsigned int s = blockIdx.y * blockDim.y + threadIdx.y;
+	unsigned int d = blockIdx.x * blockDim.x + threadIdx.x;
+	if (b >= B || s >= S || d >= D) return;
+	// dw is (V, D)
+	auto idx = (int)x[b * S + s];
+	atomicAdd(&dw[idx * D + d], grad[b * S * D + s * D + d]);
+}
+
+extern "C" void launchEmbeddingBackward(const float* grad, const float* x, float* dw, size_t B,
+	size_t S, size_t D, size_t V) {
+	if (B <= 0 || S <= 0 || D <= 0) return;
+	auto threads = dim3{ 4, 32, 2 };
+	unsigned int dx = static_cast<unsigned int>((threads.x + D - 1) / threads.x);
+	unsigned int dy = static_cast<unsigned int>((threads.y + S - 1) / threads.y);
+	unsigned int dz = static_cast<unsigned int>((threads.z + B - 1) / threads.z);
+	dim3 blocks = { dx, dy, dz };
+	cudaMemsetAsync(dw, 0, sizeof(float) * V * D, getStream());
+	embeddingBackwardKernel << <blocks, threads, 0, getStream() >> > (grad, x, dw, B, S, D);
 }
 
 // MSE lossfunction forward kernel

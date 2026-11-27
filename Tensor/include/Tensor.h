@@ -6,6 +6,7 @@
 #include "algorithm"
 #include "random"
 #include "cuda_bridge.h"
+#include "numeric"
 
 namespace Basic {
 	struct Controller {
@@ -108,7 +109,7 @@ namespace Basic {
 			return r;
 		}
 		Array getShape() const { return shape; }
-		size_t getDdim(size_t idx) const {
+		size_t getDim(size_t idx) const {
 			if (idx >= 8) throw std::runtime_error("index out of range");
 			return static_cast<size_t>(shape[idx]);
 		}
@@ -158,8 +159,38 @@ namespace Basic {
 			return View(rank, offset, s, stri);
 		}
 
-		static View broadcastShape(const View& A, const View& B) {
+		bool isLastTwoRowMajor() const {
+			if (rank < 2) return false;
+			int lp = shape[rank - 2], ls = stride[rank - 2];
+			int rp = shape[rank - 1], rs = stride[rank - 1];
+			if (rs == 1 && ls == rp) return true;
+			return false;
+		}
+
+		bool isLastTwoColMajor() const {
+			if (rank < 2) return false;
+			int lp = shape[rank - 2], ls = stride[rank - 2];
+			int rp = shape[rank - 1], rs = stride[rank - 1];
+			if (ls == 1 && lp == rs) return true;
+			return false;
+		}
+
+		View transpose() const {
+			if (rank < 2) throw std::runtime_error("only tensor with rank >= 2 can be transposed");
+			std::vector<int> temp(rank);
+			std::iota(temp.begin(), temp.end(), 0);
+			std::swap(temp[temp.size() - 1], temp[temp.size() - 2]);
+			return permute(temp);
+		}
+
+		bool isTransposed() const {
+			return isLastTwoColMajor();
+		}
+
+		// ignoreTail: 尾部这些维不参与广播，保留为占位（值 -1）
+		static View broadcastShape(const View& A, const View& B, int ignoreTail = 0) {
 			if (!A.isValid() || !B.isValid()) return View();
+			if (ignoreTail < 0 || ignoreTail > A.rank || ignoreTail > B.rank) return View();
 
 			const int r = std::max(A.rank, B.rank);
 			if (r > MAX_RANK) return View();
@@ -167,22 +198,45 @@ namespace Basic {
 			View out;
 			out.rank = r;
 			for (int k = 1; k <= r; ++k) {
+				const int idx = r - k;
+				if (k <= ignoreTail) {
+					out.shape[idx] = -1;
+					continue;
+				}
 				const int ai = (A.rank - k >= 0) ? A.shape[A.rank - k] : 1;
 				const int bi = (B.rank - k >= 0) ? B.shape[B.rank - k] : 1;
-				if (ai != bi && ai != 1 && bi != 1) return View();   // 不兼容
-				out.shape[r - k] = std::max(ai, bi);
+				if (ai != bi && ai != 1 && bi != 1) return View();
+				out.shape[idx] = std::max(ai, bi);
 			}
 			return out;
 		}
 
-		View broadcastShape(const View& other) const {
-			return broadcastShape(*this, other);
+
+		static std::tuple<View, View, View> broadcastMatmulShape(const View& A, const View& B) {
+			if (A.rank < 2 || B.rank < 2) throw std::runtime_error("only rank >= 2 can use matmul");
+			const int M = A.shape[A.rank - 2];
+			const int K = A.shape[A.rank - 1];
+			const int N = B.shape[B.rank - 1];
+			if (B.shape[B.rank - 2] != K) throw std::runtime_error("matmul dim mismatch");
+
+			auto batchTargetView = broadcastShape(A, B, 2);
+			if (!batchTargetView.isValid()) throw std::runtime_error("cannot broadcast");
+			auto newRank = batchTargetView.rank;
+			View Aret(batchTargetView), Bret(batchTargetView);
+			batchTargetView.shape[newRank - 2] = M;
+			batchTargetView.shape[newRank - 1] = N;
+			return { Aret, Bret, batchTargetView };
+		}
+
+		View broadcastShape(const View& other, int ignoreTail = 0) const {
+			return broadcastShape(*this, other, ignoreTail);
 		}
 
 		// 广播到target
-		View broadcastTo(const View& target) const {
+		View broadcastTo(const View& target, int ignoreTail = 0) const {
 			if (!isValid() || !target.isValid()) return View();
 			if (rank > target.rank) return View();
+			if (ignoreTail < 0 || ignoreTail > target.rank || ignoreTail > rank) return View(); // 最后一个其实可以不要
 
 			View ret;
 			ret.rank = target.rank;
@@ -190,8 +244,14 @@ namespace Basic {
 			ret.shape = target.shape;
 			ret.stride.fill(0);
 
-			int j = target.rank - 1;
-			for (int i = rank - 1; i >= 0; --i, --j) {
+			for (int i = 0; i < ignoreTail; i++) {
+				int idx1 = rank - 1 - i;
+				int idx2 = target.rank - 1 - i;
+				ret.shape[idx2] = shape[idx1];
+				ret.stride[idx2] = stride[idx1];
+			}
+			int j = target.rank - 1 - ignoreTail;
+			for (int i = rank - 1 - ignoreTail; i >= 0; --i, --j) {
 				if (shape[i] == target.shape[j]) {
 					ret.stride[j] = stride[i];
 				}
@@ -278,7 +338,7 @@ public:
 		return ret;
 	}
 
-	Tensor broadcastTo(const View& target) const;
+	Tensor broadcastTo(const View& target, int ignoreTail = 0) const;
 	size_t size() const { return view_.getSize(); }
 	View getView() const { return view_; }
 	Array shape() const { return view_.getShape(); }
@@ -331,6 +391,7 @@ public:
 	int rows() const;
 	int cols() const;
 	bool isTransposed() const;
+	static Tensor noInitLike(const View& other);
 	static Tensor noInitLike(const Tensor& other);
 	static Tensor zero(std::initializer_list<int> shape);
 	static Tensor zero(int r, int c) { return zero({ r, c }); }
@@ -354,8 +415,10 @@ public:
 	Tensor sliceRowsByIndex(size_t* indexes, size_t n) const;
 
 	Tensor operator+(const Tensor& other) const;
+	Tensor operator-(const Tensor& other) const;
 	Tensor& operator+=(const Tensor& other);
 	Tensor operator*(const Tensor& other) const;
+	Tensor operator*(float value) const;
 	Tensor elementwiseMul(const Tensor& other) const;
 	Tensor matmul(const Tensor& other) const;
 	float* data() const {

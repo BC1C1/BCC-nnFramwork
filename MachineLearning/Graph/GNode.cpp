@@ -80,3 +80,8 @@ AvgPool2DOperatorNode::AvgPool2DOperatorNode(size_t H, size_t W, size_t C, size_
 	isCountPad(isCountPad)
 {
 }
+
+EmbeddingGNode::EmbeddingGNode(size_t V, size_t D)
+	: GNode(GNodeType::Embedding), V(V), D(D)
+{
+}

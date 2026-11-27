@@ -59,6 +59,11 @@ OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData)
 		float e = configData["e"].toFloat();
 		op = makeShared<BatchNormOp>(BatchNormOp::BatchNormConfig{ C, m, e });
 	}
+	else if (opName == "EmbeddingOperator") {
+		int V = configData["V"].toInt();
+		int D = configData["D"].toInt();
+		op = makeShared<EmbeddingOp>(EmbeddingOp::EmbeddingConfig{ V, D });
+	}
 }
 
 //pointer OperatorObject::getParams() {

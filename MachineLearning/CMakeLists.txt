@@ -43,6 +43,8 @@ Dao/DataReader.cpp
 Dao/DataReader.h
 Dao/DataReader_CIFAR.h
 Dao/DataReader_CIFAR.cpp
+Dao/LMDatasetGenerator.h
+Dao/LMDatasetGenerator.cpp
 utils/Utils.cpp
 utils/Utils.h
 utils/Matrix.h

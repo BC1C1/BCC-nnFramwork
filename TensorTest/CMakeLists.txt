@@ -14,7 +14,10 @@ add_executable(TensorTest
     include/T12_BatchNorm.h
     include/T13_BatchNormOp.h
     include/T14_MatmulBench.h
+    include/T15_LabelSmoothing.h
     include/T16_AvgPool.h
+    include/T17_Attention.h
+    include/T18_Attention_MultiHead.h
     include/TensorTest.h
     src/main.cpp
     # T14 里有一个 split-K 的 __global__ 原型，必须是 .cu 才编得过。

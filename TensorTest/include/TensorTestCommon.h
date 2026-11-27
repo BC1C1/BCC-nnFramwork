@@ -124,6 +124,17 @@ constexpr double kExactTol = 1e-12;
 #define TT_ENABLE_BNOP_TEST 1
 #endif
 
+// T17 单头 attention：和 T13 一样需要 Operator.h + Qt。
+#ifndef TT_ENABLE_ATTENTION_TEST
+#define TT_ENABLE_ATTENTION_TEST 1
+#endif
+
+// T18 多头 attention：只依赖 Tensor 和两个 kernel，但 T18.1 拿 T17 的
+// refAttentionForward 当独立参照，所以两个开关都开着才有完整的一组。
+#ifndef TT_ENABLE_MHA_TEST
+#define TT_ENABLE_MHA_TEST 1
+#endif
+
 // T14 是吞吐基准而不是正确性测试。默认开；只想验对拍可以设环境变量
 // TT14_CORRECT_ONLY=1，跳过计时部分。
 #ifndef TT_ENABLE_MATMULBENCH_TEST

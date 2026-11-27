@@ -10,7 +10,7 @@
 
 enum class GNodeType {
 	Variable, 
-	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, AvgPool2DOp, FlattenOp, AddOp, BatchNorm
+	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, AvgPool2DOp, FlattenOp, AddOp, BatchNorm, Embedding
 };
 
 enum class FusionRole { 
@@ -131,6 +131,16 @@ class BatchNormGNode : public GNode
 public:
 	BatchNormGNode(size_t C, float m, float eps);
 	size_t C; float m, eps;
+	virtual void setName(const QString& name) { this->name = name; }
+	virtual QString getName() const override { return name; }
+	QString name;
+};
+
+class EmbeddingGNode : public GNode
+{
+public:
+	EmbeddingGNode(size_t V, size_t D);
+	size_t V, D;
 	virtual void setName(const QString& name) { this->name = name; }
 	virtual QString getName() const override { return name; }
 	QString name;

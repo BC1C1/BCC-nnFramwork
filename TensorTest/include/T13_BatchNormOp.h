@@ -163,7 +163,7 @@ inline void t13_1()
     upload(x, hx);
 
     Operator& base = op;
-    auto r = base.forward({ &x }, true);
+    auto r = base.forward({ x }, true);
     if (!runAndCheck("BatchNormOp::forward(train)")) { T_CHECK(false, "算子失败"); return; }
     T_CHECK(r.size() == 1, "forward 应返回一个张量，实际 %d 个", r.size());
     if (r.size() != 1) return;
@@ -203,11 +203,11 @@ inline void t13_2()
     upload(grad, hg);
 
     Operator& base = op;
-    auto y = base.forward({ &x }, true);   // 反向依赖前向缓存的 xhat / σ²
+    auto y = base.forward({ x }, true);   // 反向依赖前向缓存的 xhat / σ²
     (void)y;
     if (!runAndCheck("BatchNormOp::forward(train)")) { T_CHECK(false, "前向失败"); return; }
 
-    auto d = base.backward({ &grad });
+    auto d = base.backward({ grad });
     if (!runAndCheck("BatchNormOp::backward")) { T_CHECK(false, "反向失败"); return; }
     T_CHECK(d.size() == 1, "backward 应返回 dx，实际 %d 个", d.size());
     if (d.size() != 1) return;
@@ -249,10 +249,10 @@ inline void t13_3()
     upload(x2, hx2);
 
     Operator& base = op;
-    auto y1 = base.forward({ &x1 }, true);
+    auto y1 = base.forward({ x1 }, true);
     if (!runAndCheck("BatchNormOp::forward(train)")) { T_CHECK(false, "训练前向失败"); return; }
 
-    auto y2 = base.forward({ &x2 }, false);
+    auto y2 = base.forward({ x2 }, false);
     if (!runAndCheck("BatchNormOp::forward(eval)")) { T_CHECK(false, "推理前向失败"); return; }
     T_CHECK(y2.size() == 1, "推理应返回一个张量，实际 %d 个", y2.size());
     if (y2.size() != 1) return;
@@ -288,7 +288,7 @@ inline void t13_4()
     upload(x, hx);
 
     Operator& base = op;
-    auto y = base.forward({ &x }, true);
+    auto y = base.forward({ x }, true);
     if (!runAndCheck("BatchNormOp::forward(train, rank3)")) { T_CHECK(false, "前向失败"); return; }
     T_CHECK(y.size() == 1, "forward 应返回一个张量");
     if (y.size() != 1) return;
@@ -302,7 +302,7 @@ inline void t13_4()
     const std::vector<float> hg = makeData((size_t)N * C * K, 3701u, -1.0f, 1.0f);
     upload(grad, hg);
 
-    auto d = base.backward({ &grad });
+    auto d = base.backward({ grad });
     if (!runAndCheck("BatchNormOp::backward(rank3)")) { T_CHECK(false, "反向失败"); return; }
     if (d.size() != 1) { T_CHECK(false, "backward 应返回 dx"); return; }
 
