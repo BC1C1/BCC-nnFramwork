@@ -50,9 +50,9 @@ namespace tt {
 // ---------------------------------------------------------------------------
 inline Tensor makeShaped(const std::vector<int>& shp, unsigned seed)
 {
-    std::array<int, 8> s{};
+    std::vector<size_t> s; s.resize(shp.size(), 0);
     for (size_t i = 0; i < shp.size() && i < 8; ++i) s[i] = shp[i];
-    Tensor t(s, (int)shp.size());
+    Tensor t(s);
     upload(t, makeData(t.size(), seed));
     return t;
 }

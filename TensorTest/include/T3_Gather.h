@@ -39,8 +39,8 @@ namespace tt {
 // 参照实现：按定义重算一遍，不碰被测 kernel
 // ---------------------------------------------------------------------------
 inline std::vector<float> refGather(const std::vector<float>& src, int rank,
-                                    const std::array<int, 8>& shape,
-                                    const std::array<int, 8>& stride,
+                                    const std::array<size_t, 8>& shape,
+                                    const std::array<size_t, 8>& stride,
                                     size_t offset, size_t numel)
 {
     std::vector<float> out(numel);
@@ -60,8 +60,8 @@ inline std::vector<float> refGather(const std::vector<float>& src, int rank,
 // 跑一次 gather 并对拍。shape/stride 只给前 rank 个，arr8 负责补齐。
 inline void gatherCase(const char* what,
                        const std::vector<float>& srcFlat, size_t srcNumel,
-                       int rank, std::initializer_list<int> shape,
-                       std::initializer_list<int> stride,
+                       int rank, std::initializer_list<size_t> shape,
+                       std::initializer_list<size_t> stride,
                        size_t offset, size_t numel)
 {
     Tensor src((int)srcNumel);

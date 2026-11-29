@@ -61,8 +61,12 @@ public:
 	void addFlatten(const QString& name);
 	void addAdd(const QString& name);
 	void addBatchNorm(const QString& name, size_t C, float momentum, float eps);
+	void addEmbedding(const QString& name, size_t V, size_t D);
+	void addAttention(const QString& name, size_t H = 1);
 	// run -- in main
 	void run();
+private:
+	void registerLayer(GPointer obj, const QString& name);
 private:
 	void buildGraph();
 	size_t validRatioAndGetValidsize();
@@ -83,7 +87,7 @@ private:
 	size_t batchsize;
 	bool isBuilded;
 	double ratio;
-	std::function<void(const QString&)> outputFunc;
+	std::function<void(const QString&)> outputFunc = [](const QString& info) {std::cout << info.toStdString(); };
 };
 /*
 // 使用者代码示例

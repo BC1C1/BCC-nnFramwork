@@ -1,13 +1,14 @@
 #pragma once
 #include <cstddef>
 #include <array>
+#include "cuda_utils.h"
 // ============================================================================
 //  cuda_bridge.h 启动函数声明
 // ============================================================================
 
 extern "C" {
 	void launchGather(const float* src, float* dst, size_t offset, int rank,
-		std::array<int, 8> shape, std::array<int, 8> stride, size_t numel);
+		std::array<size_t, MAX_RANK> shape, std::array<size_t, MAX_RANK> stride, size_t numel);
 	void launchFillInplace(float* g, size_t n, float value);
 	void launchAdd(float* ga, float* gb, float* gc, size_t n);
 	void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
@@ -17,9 +18,9 @@ extern "C" {
 	void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
 		int as0, int as1, int bs0, int bs1);
 	void launchAddBroadcast(float* ga, float* gb, float* gc,
-		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
+		int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
 	void launchSubBroadcast(float* ga, float* gb, float* gc,
-		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
+		int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
 	void launchSub(float* ga, float* gb, float* gc, size_t n);
 	void launchSubInPlace(float* ga, float* gb, size_t n);
 	void launchScaleMul(float* ga, float* gb, size_t n, float value);
@@ -29,7 +30,7 @@ extern "C" {
 		int as0, int as1, int bs0, int bs1);
 	void launchElementwiseMulInPlace(float* ga, float* gb, size_t n);
 	void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
-		int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total);
+		int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
 	void launchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K,
 		size_t BM, size_t BN, size_t BK);
 	void launchBatchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
@@ -46,7 +47,8 @@ extern "C" {
 		size_t M, size_t N, size_t K, size_t splits, size_t times);
 	void launchMatmulTNBetter(float* ga, float* gb, float* gc,
 		size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK);
-	void launchSumRows(float* ga, float* gb, size_t M, size_t N);
+	void launchSumRows(float* ga, float* gb, size_t M, size_t N, float scale);
+	void launchSumRowsWrap(float* ga, float* gb, size_t M, size_t N, float scale);
 	void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K);
 	double launchSumKernel(float* g, size_t n);
 	void launchIm2col(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,

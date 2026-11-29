@@ -6,6 +6,7 @@ Interpreter::Interpreter() {
 	pushCallFrame(makeShared<Environment>(), makeShared<CodeObject>());
 	currEnvir()->assignHere("!isTrain", makeShared<BoolObject>(true));
 	registerAllBuiltin();
+	printFunc = [](const QString& info) {std::cout << info.toStdString(); };
 }
 
 void Interpreter::setCode(const QVector<Instruction>& codes)

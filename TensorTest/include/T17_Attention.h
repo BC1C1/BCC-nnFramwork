@@ -323,34 +323,79 @@ inline void t17_3()
 }
 
 // ---------------------------------------------------------------------------
-// T17.4 batch > 1：形状。当前 matmul 不支持 batch 广播，这里预期会抛，
-// 抛了就把"还需要什么"打出来，而不是让它冒到 runGroup 那层去。
+// T17.4 batch > 1：数值 + 梯度
+//
+// 这一条以前只看形状（那时 matmul 还不支持 batch 广播，能跑通就算赢）。
+// 现在广播有了，形状对说明不了什么——真正没被覆盖的是 dWq/dWk/dWv 的
+// batch 累加：backward 里写成 x.view({B*S,D})ᵀ · dQ.view({B*S,D})，
+// B=1 时 batch 维直接退化，"累加"和"只算第一个"的结果一模一样，
+// 所以 T17.3 用 B=1 是测不出来的。这里 B=2 中心差分就是补这个洞。
 // ---------------------------------------------------------------------------
 inline void t17_4()
 {
-    printf("-- T17.4 batch > 1（当前需要 matmul 广播支持）\n");
+    printf("-- T17.4 batch > 1：数值与梯度（B=2）\n");
     const int B = 2, S = 4, D = 4;
 
     AttentionOp op(AttentionOp::AttentionConfig{});
     Operator& base = op;
 
+    const std::vector<float> hx = makeData((size_t)B * S * D, 7401, -1.0f, 1.0f);
     Tensor x({ B, S, D });
-    upload(x, makeData((size_t)B * S * D, 7401, -1.0f, 1.0f));
+    upload(x, hx);
 
+    QVector<Tensor> y;
     try {
-        auto y = base.forward({ x }, true);
-        if (!runAndCheck("AttentionOp::forward(B>1)")) {
-            T_CHECK(false, "kernel 失败");
-            return;
-        }
-        T_CHECK(y.size() == 1 && y[0].rank() == 3, "B>1 时输出应为 rank 3");
-        if (y.size() == 1 && y[0].rank() == 3)
-            T_CHECK((int)y[0].dim(0) == B, "B>1 时 batch 维应保持 %d", B);
+        y = base.forward({ x }, true);
     }
     catch (const std::exception& e) {
-        T_CHECK(false, "B=%d 时 forward 抛出：%s（需要 matmul 支持 Bleft==1 广播）",
-                B, e.what());
+        T_CHECK(false, "B=%d 时 forward 抛出：%s", B, e.what());
+        return;
     }
+    if (!runAndCheck("AttentionOp::forward(B>1)")) { T_CHECK(false, "kernel 失败"); return; }
+
+    if (y.size() != 1 || y[0].rank() != 3) {
+        T_CHECK(false, "B>1 时输出应为 rank 3，实际 %d 个张量 / rank %d",
+                y.size(), y.size() ? y[0].rank() : -1);
+        return;
+    }
+    T_CHECK((int)y[0].dim(0) == B && (int)y[0].dim(1) == S && (int)y[0].dim(2) == D,
+            "B>1 时输出形状应为 {%d,%d,%d}", B, S, D);
+
+    auto params = op.getParams();
+    if (params.size() != 3) { T_CHECK(false, "getParams 应返回 3 组"); return; }
+
+    const std::vector<float> wq = download(*params[0].w);
+    const std::vector<float> wk = download(*params[1].w);
+    const std::vector<float> wv = download(*params[2].w);
+
+    expectVec(download(y[0]), refAttentionForward(hx, wq, wk, wv, B, S, D),
+              1e-4, "attention forward(B=2)");
+
+    // ---- backward ----
+    const std::vector<float> hg = makeData((size_t)B * S * D, 7402, -1.0f, 1.0f);
+    Tensor g({ B, S, D });
+    upload(g, hg);
+
+    QVector<Tensor> d;
+    try {
+        d = base.backward({ g });
+    }
+    catch (const std::exception& e) {
+        T_CHECK(false, "B=%d 时 backward 抛出：%s", B, e.what());
+        return;
+    }
+    if (!runAndCheck("AttentionOp::backward(B>1)")) { T_CHECK(false, "backward 失败"); return; }
+    if (d.size() != 1) { T_CHECK(false, "backward 应返回 1 个张量，实际 %d", d.size()); return; }
+
+    std::vector<float> px = hx, pq = wq, pk = wk, pv = wv;
+    expectVec(download(d[0]), centralDiff(px, px, pq, pk, pv, hg, B, S, D, 0),
+              1e-2, "attention dx(B=2)");
+    expectVec(download(*params[0].g), centralDiff(pq, hx, pq, pk, pv, hg, B, S, D, 1),
+              1e-2, "attention dWq(B=2)");
+    expectVec(download(*params[1].g), centralDiff(pk, hx, pq, pk, pv, hg, B, S, D, 2),
+              1e-2, "attention dWk(B=2)");
+    expectVec(download(*params[2].g), centralDiff(pv, hx, pq, pk, pv, hg, B, S, D, 3),
+              1e-2, "attention dWv(B=2)");
 }
 
 inline void runT17()

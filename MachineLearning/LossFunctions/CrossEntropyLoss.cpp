@@ -11,7 +11,7 @@ double CrossEntropyLoss::forward(const Tensor& pred, const Tensor& real)
         throw std::runtime_error("only matrix for pred in cross entropy loss function");
     size_t M = pred.dim(0); // M point
     size_t N = pred.dim(1); // N class
-    reshape(M, N);
+    reshape(pred);
     launchLabelSmoothingKernel(real.data(), oneHotCache.data(), real.size(), eps, N);
     launchLogSoftmax(pred.data(), softmaxCache.data(), logsoftmaxCache.data(), M, N);
     launchElementwiseMulInPlace(logsoftmaxCache.data(), oneHotCache.data(), oneHotCache.size());
@@ -27,11 +27,11 @@ Tensor CrossEntropyLoss::backward()
     return softmaxCache;
 }
 
-void CrossEntropyLoss::reshape(size_t M, size_t N)
+void CrossEntropyLoss::reshape(const Tensor& pred)
 {
-    if (logsoftmaxCache.dim(0) != M || logsoftmaxCache.dim(1) != N) {
-        logsoftmaxCache = Tensor(M, N);
-        softmaxCache = Tensor(M, N);
-        oneHotCache = Tensor(M, N);
+    if (!logsoftmaxCache.isSameShape(pred)) {
+        logsoftmaxCache = Tensor::noInitLike(pred);
+        softmaxCache = Tensor::noInitLike(pred);
+        oneHotCache = Tensor::noInitLike(pred);
     }
 }

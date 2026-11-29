@@ -85,3 +85,8 @@ EmbeddingGNode::EmbeddingGNode(size_t V, size_t D)
 	: GNode(GNodeType::Embedding), V(V), D(D)
 {
 }
+
+AttentionGNode::AttentionGNode(size_t H)
+	: GNode(GNodeType::Attention), H(H)
+{
+}

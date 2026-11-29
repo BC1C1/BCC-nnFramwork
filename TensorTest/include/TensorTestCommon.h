@@ -232,11 +232,11 @@ inline Tensor makeTensor(int n, unsigned seed, float lo = -1.0f, float hi = 1.0f
 }
 
 // 把 initializer_list 补到 8 个，喂给 launch* 用
-inline std::array<int, 8> arr8(std::initializer_list<int> vals)
+inline std::array<size_t, 8> arr8(std::initializer_list<size_t> vals)
 {
-    std::array<int, 8> a{};
-    int i = 0;
-    for (int v : vals) a[i++] = v;
+    std::array<size_t, 8> a{};
+    size_t i = 0;
+    for (size_t v : vals) a[i++] = v;
     return a;
 }
 

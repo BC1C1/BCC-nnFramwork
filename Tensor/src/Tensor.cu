@@ -21,7 +21,7 @@ __device__ __forceinline__ long cdiv(long a, long b) {
 
 // gather kernel
 __global__ void gatherKernel(const float* __restrict__ src, float* __restrict__ dst, size_t offset, int rank,
-	std::array<int, 8> shape, std::array<int, 8> stride, size_t numel) {
+	std::array<size_t, MAX_RANK> shape, std::array<size_t, MAX_RANK> stride, size_t numel) {
 	size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
 	if (idx >= numel) return;
 	size_t phys = offset;
@@ -35,7 +35,7 @@ __global__ void gatherKernel(const float* __restrict__ src, float* __restrict__ 
 }
 
 extern "C" void launchGather(const float* src, float* dst, size_t offset, int rank,
-	std::array<int, 8> shape, std::array<int, 8> stride, size_t numel) {
+	std::array<size_t, MAX_RANK> shape, std::array<size_t, MAX_RANK> stride, size_t numel) {
 	if (numel == 0) return;
 	unsigned int threads = 256;
 	unsigned int blocks = (numel + threads - 1) / threads;
@@ -140,7 +140,7 @@ extern "C" void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, 
 
 // add broadcast kernel
 __global__ void addBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
-	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
 	if (i >= total) return;
 	int aidx = 0, bidx = 0, r = i;
@@ -155,7 +155,7 @@ __global__ void addBroadcastKernel(float* __restrict__ ga, float* __restrict__ g
 }
 
 extern "C" void launchAddBroadcast(float* ga, float* gb, float* gc,
-	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total) {
 	unsigned int threads = 256;
 	unsigned int blocks = (threads + total - 1) / threads;
 	addBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
@@ -163,7 +163,7 @@ extern "C" void launchAddBroadcast(float* ga, float* gb, float* gc,
 
 // sub broadcast kernel
 __global__ void subBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
-	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
 	if (i >= total) return;
 	int aidx = 0, bidx = 0, r = i;
@@ -178,7 +178,7 @@ __global__ void subBroadcastKernel(float* __restrict__ ga, float* __restrict__ g
 }
 
 extern "C" void launchSubBroadcast(float* ga, float* gb, float* gc,
-	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total) {
 	unsigned int threads = 256;
 	unsigned int blocks = (threads + total - 1) / threads;
 	subBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
@@ -270,7 +270,7 @@ extern "C" void launchElementwiseMul2DWithBroadcast(float* ga, float* gb, float*
 
 // elementwise mul with broadcast kernel
 __global__ void elementwiseMulBroadcastKernel(float* __restrict__ ga, float* __restrict__ gb, float* __restrict__ gc,
-	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
 	if (i >= total) return;
 	int aidx = 0, bidx = 0, r = i;
@@ -285,7 +285,7 @@ __global__ void elementwiseMulBroadcastKernel(float* __restrict__ ga, float* __r
 }
 
 extern "C" void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
-	int rank, std::array<int, 8> cs, std::array<int, 8> as, std::array<int, 8> bs, size_t total) {
+	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total) {
 	unsigned int threads = 256;
 	unsigned int blocks = (threads + total - 1) / threads;
 	elementwiseMulBroadcastKernel << <blocks, threads, 0, getStream() >> > (ga, gb, gc, rank, cs, as, bs, total);
@@ -656,7 +656,7 @@ extern "C" void launchMatmulTNBetter(float* ga, float* gb, float* gc,
 }
 
 // sum rows kernel, get Column vector
-__global__ void sumRowsKernel(float* __restrict__ ga, float* __restrict__ gb, size_t M, size_t N) {
+__global__ void sumRowsKernel(float* __restrict__ ga, float* __restrict__ gb, size_t M, size_t N, float sclale) {
 	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
 	if (i >= M) return;
 	float value = 0;
@@ -665,10 +665,48 @@ __global__ void sumRowsKernel(float* __restrict__ ga, float* __restrict__ gb, si
 	gb[i] = value;
 }
 
-extern "C" void launchSumRows(float* ga, float* gb, size_t M, size_t N) {
+extern "C" void launchSumRows(float* ga, float* gb, size_t M, size_t N, float scale) {
 	unsigned int threads = 256;
 	unsigned int blocks = (threads + M - 1) / threads;
-	sumRowsKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N);
+	sumRowsKernel << <blocks, threads, 0, getStream() >> > (ga, gb, M, N, scale);
+}
+
+__global__ void sumRowsWarpKernel(const float* __restrict__ ga,
+	float* __restrict__ gb,
+	int M, int N, float scale)
+{
+	int warpId = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+	int lane = threadIdx.x & 31;
+	if (warpId >= M) return;
+
+	const float* row = ga + (size_t)warpId * N;
+	float sum = 0.f;
+
+	if ((N & 3) == 0) {
+		const float4* r4 = reinterpret_cast<const float4*>(row);
+		int n4 = N >> 2;
+		for (int k = lane; k < n4; k += 32) {
+			float4 v = r4[k];
+			sum += v.x + v.y + v.z + v.w;
+		}
+	}
+	else {
+		for (int j = lane; j < N; j += 32)
+			sum += row[j];
+	}
+
+#pragma unroll
+	for (int off = 16; off > 0; off >>= 1)
+		sum += __shfl_down_sync(0xffffffffu, sum, off);
+
+	if (lane == 0) gb[warpId] = sum * scale;
+}
+
+extern "C" void launchSumRowsWrap(float* ga, float* gb, size_t M, size_t N, float scale) {
+	const int BLOCK = 256;
+	const int WARPS_PER_BLOCK = BLOCK / 32;
+	int grid = (M + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK;
+	sumRowsWarpKernel << <grid, BLOCK, 0, getStream() >> > (ga, gb, M, N, scale);
 }
 
 // better sum cols
@@ -718,6 +756,13 @@ extern "C" double launchSumKernel(float* g, size_t n) {
 	cudaMemcpy(&ret, result, sizeof(double), cudaMemcpyDeviceToHost);
 	cudaFreeAsync_throw(result);
 	return ret;
+}
+
+// sum for axis kernel
+__global__ void sumForAxisKernel(float* ga, float* gb, std::array<int, MAX_RANK> shape, int axis)
+{
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+
 }
 
 // im2col kernel

@@ -340,48 +340,35 @@ public:
 };
 
 int main() {
-    //DataReader_CIFAR reader(kNumClasses, QString::fromUtf8(kDatasetDir));
-    //reader.readAll();
-    //auto& input = reader.trainData;
-    //auto& target = reader.trainLabel;
-    //auto& input_test = reader.testData;
-    //auto& target_test = reader.testLabel;
+    DataReader_CIFAR reader(kNumClasses, QString::fromUtf8(kDatasetDir));
+    reader.readAll();
+    auto& input = reader.trainData;
+    auto& target = reader.trainLabel;
+    auto& input_test = reader.testData;
+    auto& target_test = reader.testLabel;
 
-    //CifarVGGModel model;
-    //model.bindInput("x", input);
-    //model.bindOutputTarget("y", target);
-    //model.bindInputTest("x", input_test);
-    //model.bindOutputTest("y", target_test);
-    //model.setBatchsize(64);
-    //model.setValidRadio(0.1);
-    //model.setLossFunctionForClassification("CrossEntropy", 0.1);
-    //model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 1e-2);
+    CifarVGGModel model;
+    model.bindInput("x", input);
+    model.bindOutputTarget("y", target);
+    model.bindInputTest("x", input_test);
+    model.bindOutputTest("y", target_test);
+    model.setBatchsize(64);
+    model.setValidRadio(0.1);
+    model.setLossFunctionForClassification("CrossEntropy", 0.1);
+    model.setAdamAsOptimizer(0.001, 0.9, 0.999, 1e-8, 1e-2);
 
-    //// file
+    // file
     //TableBuilder tableBuilder;
     //tableBuilder.setHeader({ "epoch", "learning_rate", "train_loss", "valid_acc", "test_acc"});
     //QString targetPath = "D:\\DSHWS\\ML框架测试\\result\\out2.csv";
     //auto func = tableBuilder.listen(targetPath);
     //model.setPrintCallBack(func);
 
-    //model.run();
+    model.run();
 
     //tableBuilder.save();
 
-    //return 0;
-    SimpleMLPLanguageModel model;
-    LMDatasetGenerator lm("BOS_Hhello world.BOS_Ii love you.");
-    lm.readAll();                       // 会打印 samples / input dim / classes
-    model.bindInput("x", lm.trainData);
-    model.bindOutputTarget("y", lm.trainLabel);
-    model.bindInputTest("x", lm.testData);
-    model.bindOutputTest("y", lm.testLabel);
-    model.setBatchsize(lm.trainData.rows());
-    model.setValidRadio(0);
-    model.setLossFunctionForClassification("CrossEntropy", 0);
-    model.setAdamAsOptimizer();
-
-    model.run();
+    return 0;
 }
 
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift)
@@ -415,7 +402,7 @@ void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double flipPr
         flip[i] = randomBoolInt(flipProbability * 10000);
     cudaMemcpyAsync(isFlip, flip, sizeof(bool) * N, cudaMemcpyHostToDevice, getStream());
     delete[] flip;
-    Tensor out(batch.shape(), batch.rank());
+    Tensor out(batch.shape());
     launchFlipHorizontally(batch.data(), out.data(), N, C, H, W, isFlip);
     cudaFreeAsync_throw(isFlip);
     batch = out;

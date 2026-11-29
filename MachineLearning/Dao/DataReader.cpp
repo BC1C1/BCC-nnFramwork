@@ -72,7 +72,7 @@ Tensor DataReader::readPicture(size_t N, const QString& dir, const char* split) 
         return Tensor();
     }
 
-    Tensor ret({ (int)N, (rows * cols) });
+    Tensor ret({ N, (size_t)(rows * cols) });
     float* cpuData = new float[N * rows * cols];
     const char* base = allPix.constData();
     for (size_t i = 0; i < N; i++) {
@@ -129,7 +129,7 @@ Tensor DataReader::readLabel(size_t N, const QString& dir, const char* split)
     }
 
     // 输出 N*10
-    Tensor ret({ (int)N, 10 });
+    Tensor ret({ (size_t)N, 10 });
     const unsigned char* base = reinterpret_cast<const unsigned char*>(labelBuf.constData());
     float* cpuData = new float[N * 10]();   // 值初始化：只写 one-hot 的一位，其余必须确定是 0
     for (size_t i = 0; i < N; ++i)

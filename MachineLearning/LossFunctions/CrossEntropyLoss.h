@@ -16,7 +16,7 @@ public:
 	virtual Tensor backward() override;
 
 private:
-	void reshape(size_t M, size_t N);
+	void reshape(const Tensor& pred);
 private:
 	Tensor softmaxCache;
 	Tensor oneHotCache;

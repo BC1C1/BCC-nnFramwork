@@ -4,45 +4,45 @@ using pointer = MObject::pointer;
 OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData) : MObject(MType::Operator)
 {
 	if (opName == "LinearOperator") {
-		int I = configData["I"].toInt();
-		int O = configData["O"].toInt();
+		size_t I = configData["I"].toInt();
+		size_t O = configData["O"].toInt();
 		op = makeShared<LinearOp>(LinearOp::LinearConfitData{ I, O });
 	}
 	else if (opName == "Conv2DOperator") {
-		int H = configData["H"].toInt();
-		int W = configData["W"].toInt();
-		int I = configData["I"].toInt();
-		int O = configData["O"].toInt();
-		int OH = configData["OH"].toInt();
-		int OW = configData["OW"].toInt();
-		int K = configData["K"].toInt();
-		int stride = configData["stride"].toInt();
-		int padding = configData["padding"].toInt();
+		size_t H = configData["H"].toInt();
+		size_t W = configData["W"].toInt();
+		size_t I = configData["I"].toInt();
+		size_t O = configData["O"].toInt();
+		size_t OH = configData["OH"].toInt();
+		size_t OW = configData["OW"].toInt();
+		size_t K = configData["K"].toInt();
+		size_t stride = configData["stride"].toInt();
+		size_t padding = configData["padding"].toInt();
 		op = makeShared<Conv2DOp>(Conv2DOp::Conv2DConfigData{ H, W, OH, OW, I, O, K, stride, padding });
 	}
 	else if (opName == "ReLUOperator") {
 		op = makeShared<ReLUOp>();
 	}
 	else if (opName == "MaxPool2DOperator") {
-		int H = configData["H"].toInt();
-		int W = configData["W"].toInt();
-		int C = configData["C"].toInt();
-		int OH = configData["OH"].toInt();
-		int OW = configData["OW"].toInt();
-		int K = configData["K"].toInt();
-		int stride = configData["stride"].toInt();
-		int padding = configData["padding"].toInt();
+		size_t H = configData["H"].toInt();
+		size_t W = configData["W"].toInt();
+		size_t C = configData["C"].toInt();
+		size_t OH = configData["OH"].toInt();
+		size_t OW = configData["OW"].toInt();
+		size_t K = configData["K"].toInt();
+		size_t stride = configData["stride"].toInt();
+		size_t padding = configData["padding"].toInt();
 		op = makeShared<MaxPool2DOp>(MaxPool2DOp::MaxPoolConfigData{ H, W, OH, OW, C, K, stride });
 	}
 	else if (opName == "AvgPool2DOperator") {
-		int H = configData["H"].toInt();
-		int W = configData["W"].toInt();
-		int C = configData["C"].toInt();
-		int OH = configData["OH"].toInt();
-		int OW = configData["OW"].toInt();
-		int K = configData["K"].toInt();
-		int stride = configData["stride"].toInt();
-		int padding = configData["padding"].toInt();
+		size_t H = configData["H"].toInt();
+		size_t W = configData["W"].toInt();
+		size_t C = configData["C"].toInt();
+		size_t OH = configData["OH"].toInt();
+		size_t OW = configData["OW"].toInt();
+		size_t K = configData["K"].toInt();
+		size_t stride = configData["stride"].toInt();
+		size_t padding = configData["padding"].toInt();
 		bool isCountPad = configData["isCount"].toBool();
 		// int C, H, W, OH, OW, ksize, stride, padding; bool isCountPad; 
 		op = makeShared<AvgPool2DOp>(AvgPool2DOp::AvgPool2DConfig{ C, H, W, OH, OW, K, stride, padding, isCountPad });
@@ -54,15 +54,19 @@ OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData)
 		op = makeShared<AddOp>();
 	}
 	else if (opName == "BatchNormOperator") {
-		int C = configData["C"].toInt();
+		size_t C = configData["C"].toInt();
 		float m = configData["m"].toFloat();
 		float e = configData["e"].toFloat();
 		op = makeShared<BatchNormOp>(BatchNormOp::BatchNormConfig{ C, m, e });
 	}
 	else if (opName == "EmbeddingOperator") {
-		int V = configData["V"].toInt();
-		int D = configData["D"].toInt();
+		size_t V = configData["V"].toInt();
+		size_t D = configData["D"].toInt();
 		op = makeShared<EmbeddingOp>(EmbeddingOp::EmbeddingConfig{ V, D });
+	}
+	else if (opName == "AttentionOperator") {
+		size_t H = configData["H"].toInt();
+		op = makeShared<MultiHeadAttentionOp>(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H });
 	}
 }
 

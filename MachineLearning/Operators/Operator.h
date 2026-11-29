@@ -29,11 +29,117 @@ public:
 	virtual ~Operator() = default;
 };
 
+class ParamsOp : public Operator
+{
+public:
+	ParamsOp(OptimizerConfig type) : type(type) {}
+public:
+	virtual QVector<OperatorParam> getParams() override {
+		return {
+			OperatorParam{ &w, &d, &m, &v, type },
+		};
+	}
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		w = matrixes[0];
+		reshape(w);
+		return { w };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		d = matrixes[0];
+		return {d};
+	}
+private:
+	void reshape(const Tensor& w) {
+		if (!w.isSameShape(m)) {
+			m = Tensor::zeroLike(w);
+			v = Tensor::zeroLike(w);
+		}
+	}
+private:
+	Tensor w, d, m, v;
+	OptimizerConfig type;
+};
+
+class MatmulOp : public Operator
+{
+public:
+	MatmulOp() {}
+public:
+	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 2; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		A = matrixes[0];
+		B = matrixes[1];
+		return { A.matmul(B) };
+	}
+	//virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+	//	assert(matrixes.size() == getOutputCount());
+	//	auto& dC = matrixes[0];
+	//	auto [AView, BView, CView] = Basic::View::broadcastMatmulShape(A.getView(), B.getView());
+	//	auto dA = dC.matmul(B.transpose());
+	//	auto dB = A.transpose().matmul(dC);
+	//	{
+	//		size_t m = dA.dim(dA.rank() - 2), n = dA.dim(dA.rank() - 1);
+	//		size_t dABatch = dA.size() / (m * n);
+	//		size_t targetBatch = 1;
+	//		for (int i = 0; i < A.rank() - 2; ++i) targetBatch *= A.dim(i);
+
+	//		if (dABatch != targetBatch) {
+	//			dA = dA.view({ (int)dABatch, (int)(m * n) }).sumCols().view(A.shape());
+	//		}
+	//	}
+	//	{
+	//		size_t m = dB.dim(dB.rank() - 2), n = dB.dim(dB.rank() - 1);
+	//		size_t dBBatch = dB.size() / (m * n);
+	//		size_t targetBatch = 1;
+	//		for (int i = 0; i < B.rank() - 2; ++i) targetBatch *= B.dim(i);
+
+	//		if (dBBatch != targetBatch) {
+	//			dB = dB.view({ (int)dBBatch, (int)(m * n) }).sumCols().view(B.shape());
+	//		}
+	//	}
+	//	return { dA, dB };
+	//	// 其实是在广播不同的dim做一次归约而不是现在这样，现在这种遇到有些情况会出问题，不过要写好的话sumCol又得折腾
+	//}
+private:
+	Tensor A, B;
+};
+
+class AddOp : public Operator
+{
+public:
+	AddOp() {}
+	virtual ~AddOp() {}
+	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 2; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == 2);
+		const Tensor& x1 = matrixes[0];
+		const Tensor& x2 = matrixes[1];
+		return { x1 + x2 };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == 1);
+		const Tensor& grad = matrixes[0];
+		return { grad, grad };
+	}
+};
+
 class Conv2DOp : public Operator
 {
 public:
 	struct Conv2DConfigData {
-		int H, W, OH, OW, I, O, K, stride, padding;
+		size_t H, W, OH, OW, I, O, K, stride, padding;
 	};
 public:
 	Conv2DOp() {}
@@ -63,14 +169,7 @@ private:
 		// out is (N, (O OH OW))
 		assert(matrixes.size() == 1);
 		const Tensor& x = matrixes[0];
-		int N = x.dim(0);
-		//if (x.dim(1) != data.I || x.dim(2) != data.H || x.dim(3) != data.W)
-		//	throw std::runtime_error("The shape of tensor x doesn't match what's expected");
-		//A = x.im2col(N, data.I, data.H, data.W, data.K, data.stride, data.padding);// ((N OH OW), (I K K))
-		//auto ret = A.matmul(W.transpose()) + b;
-		//ret = ret.reshape({ N, data.OH, data.OW, data.O });
-		//ret = ret.permute({ 0, 3, 1, 2 });
-		//ret = ret.reshape({ N, data.O, data.OH, data.OW });
+		auto N = x.dim(0);
 		A = x.view({ N, data.I * data.H * data.W })
 			.im2col(N, data.I, data.H, data.W, data.K, data.stride, data.padding);
 		Tensor ret(N, data.O * data.OH * data.OW);
@@ -81,7 +180,7 @@ private:
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
 		const Tensor& grad = matrixes[0];
-		int N = grad.dim(0);
+		auto N = grad.dim(0);
 		auto dP = grad.view({ N, data.O, data.OH, data.OW });
 		dP = dP.permute({ 0, 2, 3, 1 }).contiguous();
 		dP = dP.view({ N * data.OH * data.OW, data.O });
@@ -101,7 +200,7 @@ private:
 class LinearOp : public Operator
 {
 public:
-	struct LinearConfitData { int I, O; };
+	struct LinearConfitData { size_t I, O; };
 public:
 	LinearOp() {}
 	LinearOp(const LinearConfitData& data) : data(data) {
@@ -148,7 +247,7 @@ private:
 class BatchNormOp : public Operator
 {
 public:
-	struct BatchNormConfig { int C; float momentum, epsilon; };
+	struct BatchNormConfig { size_t C; float momentum, epsilon; };
 public:
 	BatchNormOp(const BatchNormConfig& config) : config(config) {
 		gamma = Tensor(1, config.C);
@@ -181,14 +280,14 @@ private:
 		const Tensor& x = matrixes[0];
 		assert(x.dim(1) == config.C);
 
-		std::vector<int> list(x.rank());
+		std::vector<size_t> list(x.rank());
 		std::iota(list.begin(), list.end(), 0);
 		for (int i = 1; i < x.rank() - 1; i++) list[i]++;
 		list[x.rank() - 1] = 1;
 
-		int N = x.dim(0);
-		const int M = x.size() / x.dim(1);
-		const int T = M / x.dim(0);
+		auto N = x.dim(0);
+		auto M = x.size() / x.dim(1);
+		auto T = M / x.dim(0);
 		auto t = x;
 		if (T != 1) {
 			t = x.view({ N, config.C, T }).permute({ 0, 2, 1 });
@@ -220,7 +319,7 @@ private:
 			y = y.view({ N, T, config.C }).permute({ 0, 2, 1 }).contiguous();
 			// 接着还要展开, T 来自x从dim(2)开始一直到dim(rank - 1)
 			auto temp_s = y.shape();
-			std::vector<int> s(temp_s.begin(), temp_s.begin() + 2);
+			std::vector<size_t> s(temp_s.begin(), temp_s.begin() + 2);
 			auto temp_xs = x.shape();
 			s.insert(s.end(), temp_xs.begin() + 2, temp_xs.begin() + x.rank());
 			return { y.view(s) };
@@ -236,16 +335,16 @@ private:
 		const Tensor& grad = matrixes[0];
 		assert(grad.dim(1) == config.C);
 
-		std::vector<int> list(grad.rank());
+		std::vector<size_t> list(grad.rank());
 		std::iota(list.begin(), list.end(), 0);
 		for (int i = 1; i < grad.rank() - 1; i++) {
 			list[i]++;
 		}
 		list[grad.rank() - 1] = 1;
 
-		int N = grad.dim(0);
-		const int M = grad.size() / grad.dim(1);
-		const int T = M / N;
+		auto N = grad.dim(0);
+		auto M = grad.size() / grad.dim(1);
+		auto T = M / N;
 
 		auto t = grad;
 		if (T != 1) {
@@ -273,7 +372,7 @@ private:
 		if (T != 1) {
 			dx = dx.view({ N, T, config.C }).permute({ 0, 2, 1 }).contiguous();
 			auto temp_dx_shape = dx.shape();
-			std::vector<int> s(temp_dx_shape.begin(), temp_dx_shape.begin() + 2);
+			std::vector<size_t> s(temp_dx_shape.begin(), temp_dx_shape.begin() + 2);
 			auto temp_grad_shape = grad.shape();
 			s.insert(s.end(), temp_grad_shape.begin() + 2, temp_grad_shape.begin() + grad.rank());
 
@@ -318,7 +417,7 @@ private:
 class MaxPool2DOp : public Operator
 {
 public:
-	struct MaxPoolConfigData { int H, W, OH, OW, C, K, stride; };
+	struct MaxPoolConfigData { size_t H, W, OH, OW, C, K, stride; };
 public:
 	MaxPool2DOp() {}
 	MaxPool2DOp(const MaxPoolConfigData& data) : data(data) {}
@@ -334,7 +433,7 @@ private:
 		const Tensor& x = matrixes[0];
 		if (x.rank() != 4)
 			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
-		int N = x.dim(0);
+		auto N = x.dim(0);
 		if (N != N_) {
 			if (maxIndex) {
 				cudaFreeAsync_throw(maxIndex); 
@@ -353,7 +452,7 @@ private:
 		const Tensor& grad = matrixes[0];
 		if (grad.rank() != 4)
 			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
-		int N = grad.dim(0);
+		auto N = grad.dim(0);
 		Tensor ret = Tensor::zero(N, data.C * data.H * data.W);
 		launchMaxPool2DBackward(grad.data_gpu(), ret.data_gpu(), 
 			N, data.C, data.H, data.W, data.K, data.stride, maxIndex);
@@ -368,7 +467,7 @@ private:
 class AvgPool2DOp : public Operator
 {
 public:
-	struct AvgPool2DConfig { int C, H, W, OH, OW, ksize, stride, padding; bool isCountPad; };
+	struct AvgPool2DConfig { size_t C, H, W, OH, OW, ksize, stride, padding; bool isCountPad; };
 public:
 	AvgPool2DOp() {}
 	AvgPool2DOp(const AvgPool2DConfig& config) : config(config) {}
@@ -383,7 +482,7 @@ private:
 		if (x.rank() != 4)
 			throw std::runtime_error(
 				"The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
-		int N = x.dim(0), C = x.dim(1);
+		auto N = x.dim(0), C = x.dim(1);
 		Tensor ret({ N, C, config.OH, config.OW });
 		launchAvgPool2DForward(x.data(), ret.data(), N, C, config.H, config.W, config.ksize, config.stride,
 			config.padding, config.isCountPad);
@@ -394,7 +493,7 @@ private:
 		const Tensor& grad = matrixes[0];
 		if (grad.rank() != 4)
 			throw std::runtime_error("The 2D pooling layer doesn't accept parameters that aren't four-dimensional.");
-		int N = grad.dim(0), C = grad.dim(1);
+		auto N = grad.dim(0), C = grad.dim(1);
 		Tensor ret({ N, C, config.H, config.W });
 		launchAvgPool2DBackward(grad.data(), ret.data(), N, C, config.H, config.W, config.ksize,
 			config.stride, config.padding, config.isCountPad);
@@ -417,47 +516,24 @@ private:
 		assert(matrixes.size() == 1);
 		const Tensor& x = matrixes[0];
 		shape = x.shape();
-		rank = x.rank();
-		if (rank < 2) throw std::runtime_error("Tensors with a rank less than two can't be flattened");
-		int c = 1;
+		std::copy(shape.begin(), shape.end(), this->shape.begin());
+		if (shape.size() < 2) throw std::runtime_error("Tensors with a rank less than two can't be flattened");
+		size_t c = 1;
 		for (int i = 1; i < x.rank(); i++) {
 			c *= x.dim(i);
 		}
-		return { x.view({ (int)x.dim(0), c }) };
+		return { x.view({ x.dim(0), c }) };
 	}
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
 		const Tensor& grad = matrixes[0];
-		std::vector<int> s(rank);
-		for (int i = 0; i < rank; i++)
+		std::vector<int> s(shape.size());
+		for (int i = 0; i < shape.size(); i++)
 			s[i] = shape[i];
-		return { grad.view(s) };
+		return { grad.view(shape) };
 	}
 private:
-	std::array<int, 8> shape = {};
-	int rank = 0;
-};
-
-class AddOp : public Operator
-{
-public:
-	AddOp() {}
-	virtual ~AddOp() {}
-	virtual QVector<OperatorParam> getParams() override { return {}; }
-	virtual int getInputCount() const override { return 2; }
-	virtual int getOutputCount() const override { return 1; }
-private:
-	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
-		assert(matrixes.size() == 2);
-		const Tensor& x1 = matrixes[0];
-		const Tensor& x2 = matrixes[1];
-		return { x1 + x2 };
-	}
-	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
-		assert(matrixes.size() == 1);
-		const Tensor& grad = matrixes[0];
-		return { grad.clone(), grad.clone() };
-	}
+	std::vector<size_t> shape;
 };
 
 class CompositeOp : public Operator
@@ -538,7 +614,7 @@ public:
 class EmbeddingOp : public Operator
 {
 public:
-	struct EmbeddingConfig { int V, D; };
+	struct EmbeddingConfig { size_t V, D; };
 public:
 	EmbeddingOp() {}
 	EmbeddingOp(const EmbeddingConfig& config) : V(config.V), D(config.D) {
@@ -560,7 +636,7 @@ private:
 		auto& x = matrixes[0];
 		// x is (B, S) wordlist is (V, D)
 		x_ = x;
-		int B = x.dim(0), S = x.dim(1);
+		auto B = x.dim(0), S = x.dim(1);
 		Tensor result({ B, S, D });
 		launchEmbeddingForward(x.data(), wordList.data(), result.data(), B, S, D);
 		return { result };
@@ -569,7 +645,7 @@ private:
 		assert(matrixes.size() == getOutputCount());
 		auto& grad = matrixes[0];
 		// grad is (B, S, D), wordList is (V, D)
-		int B = grad.dim(0), S = grad.dim(1);
+		auto B = grad.dim(0), S = grad.dim(1);
 		launchEmbeddingBackward(grad.data(), x_.data(), dw.data(), B, S, D, V);
 		return { Tensor() }; // 注意这里返回空，这里dx也没意义
 	}
@@ -577,7 +653,7 @@ private:
 	Tensor wordList;
 	Tensor dw, mw, vw;
 	Tensor x_;
-	int V, D;
+	size_t V, D;
 };
 
 class AttentionOp : public Operator
@@ -599,7 +675,7 @@ private:
 	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == getInputCount());
 		x = matrixes[0];
-		int B = x.dim(0), S = x.dim(1), D = x.dim(2);
+		auto B = x.dim(0), S = x.dim(1), D = x.dim(2);
 		reshape(D);
 		// x is (B, S, D)
 		Q = x.matmul(Wq);
@@ -614,7 +690,7 @@ private:
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == getOutputCount());
 		auto& grad = matrixes[0];
-		int B = grad.dim(0), S = grad.dim(1);
+		auto B = grad.dim(0), S = grad.dim(1);
 		auto dV = P.transpose().matmul(grad);
 		auto dP = grad.matmul(V.transpose());
 		auto dZ = P * (dP - (dP * P).view({ B * S, S }).sumRows().view({ B, S, 1 }));
@@ -622,13 +698,17 @@ private:
 		auto dQ = dZ.matmul(K);
 		auto dK = dZ.transpose().matmul(Q);
 		auto dx = dQ.matmul(Wq.transpose()) + dK.matmul(Wk.transpose()) + dV.matmul(Wv.transpose());
-		dq = x.transpose().matmul(dQ).view({ B, D * D }).sumCols().view({ D, D });
-		dk = x.transpose().matmul(dK).view({ B, D * D }).sumCols().view({ D, D });
-		dv = x.transpose().matmul(dV).view({ B, D * D }).sumCols().view({ D, D });
+		//dq = x.transpose().matmul(dQ).view({ B, D * D }).sumCols().view({ D, D });
+		//dk = x.transpose().matmul(dK).view({ B, D * D }).sumCols().view({ D, D });
+		//dv = x.transpose().matmul(dV).view({ B, D * D }).sumCols().view({ D, D });
+		auto x_ = x.view({ B * S, D }).transpose();
+		dq = x_.matmul(dQ.view({ B * S, D }));
+		dk = x_.matmul(dK.view({ B * S, D }));
+		dv = x_.matmul(dV.view({ B * S, D }));
 		return { dx };
 	}
 private:
-	void reshape(int D) {
+	void reshape(size_t D) {
 		if (this->D != D) {
 			this->D = D;
 			Wq = Tensor::randn({ D, D });
@@ -646,8 +726,137 @@ private:
 		}
 	}
 private:
-	int D = 0;
+	size_t D = 0;
 	Tensor Wq, Wk, Wv;
 	Tensor dq, dk, dv, mq, mk, mv, vq, vk, vv;
 	Tensor x, P, Q, K, V;
+};
+
+class MultiHeadAttentionOp : public Operator
+{
+public:
+	struct MultiHeadAttentionConfig { size_t H; };
+public:
+	MultiHeadAttentionOp(const MultiHeadAttentionConfig& config) : H(config.H) {}
+public:
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+	virtual QVector<OperatorParam> getParams() override {
+		return {
+			{ &Wq, &dq, &mq, &vq, OptimizerConfig::ADAMW },
+			{ &Wk, &dk, &mk, &vk, OptimizerConfig::ADAMW },
+			{ &Wv, &dv, &mv, &vv, OptimizerConfig::ADAMW },
+			{ &Wo, &do_, &mo, &vo, OptimizerConfig::ADAMW }
+		};
+	}
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		x = matrixes[0];
+		auto B = x.dim(0), S = x.dim(1), D = x.dim(2);
+		reshape(D);
+		auto dh = D / H;
+		// x is (B, S, D), W is (D, D), Q is (B, S, D), view to (B, S, H, dh), permute to (B, H, S, dh)
+		std::vector<size_t> temp1 = { B, S, H, dh };
+		std::vector<size_t> temp2 = { 0, 2, 1, 3 };
+		Q = x.matmul(Wq); Q = Q.view(temp1).permute(temp2).contiguous();
+		K = x.matmul(Wk); K = K.view(temp1).permute(temp2).contiguous();
+		V = x.matmul(Wv); V = V.view(temp1).permute(temp2).contiguous();
+		auto Z_raw = Q.matmul(K.transpose()); // Z is (B, H, S, S)
+		launchMaskWithScaleInplace(Z_raw.data(), 1.0f / sqrtf(dh), S, S, B * H);
+		launchSoftmaxInplace(Z_raw.data(), B * H * S, S);
+		P = Z_raw;
+		C = P.matmul(V).permute(temp2).reshape({ B, S, D }); // C is (B, S, D)
+		return { C.matmul(Wo) };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto& grad = matrixes[0];
+		auto B = grad.dim(0), S = grad.dim(1);
+		auto dh = D / H;
+		// gard is (B, S, D)
+		std::vector<size_t> temp1 = { B, S, H, dh };
+		std::vector<size_t> temp2 = { 0, 2, 1, 3 };
+		do_ = C.view({ B * S, D }).transpose().matmul(grad.view({B * S, D})); // (D, D)
+		auto dC = grad.matmul(Wo.transpose()).view(temp1).permute(temp2).contiguous(); // (B, H, S, dk)
+		auto dV = P.transpose().matmul(dC); // (B, H, S, dk)
+		auto dP = dC.matmul(V.transpose()); // (B, H, S, S)
+		auto dZ = P * (dP - (dP * P).view({ B * H * S, S }).sumRows().view({ B, H, S, 1 })); // (B, H, S, S)
+		dZ = dZ * (1.0f / sqrtf(dh));
+		auto dQ = dZ.matmul(K); // (B, H, S, dk)
+		auto dK = dZ.transpose().matmul(Q); // (B, H, S, dk)
+		dQ = dQ.permute(temp2).reshape({ B, S, D });
+		dK = dK.permute(temp2).reshape({ B, S, D });
+		dV = dV.permute(temp2).reshape({ B, S, D });
+		auto x_ = x.view({ B * S, D }).transpose();
+		dq = x_.matmul(dQ.view({ B * S, D }));
+		dk = x_.matmul(dK.view({ B * S, D }));
+		dv = x_.matmul(dV.view({ B * S, D }));
+		//dq = x.transpose().matmul(dQ).view({ B, D * D }).sumCols().view({ D, D });
+		//dk = x.transpose().matmul(dK).view({ B, D * D }).sumCols().view({ D, D });
+		//dv = x.transpose().matmul(dV).view({ B, D * D }).sumCols().view({ D, D });
+		auto dx = dQ.matmul(Wq.transpose()) + dK.matmul(Wk.transpose()) + dV.matmul(Wv.transpose());
+		return { dx };
+	}
+
+private:
+	void reshape(size_t D) {
+		if (D % H != 0) throw std::runtime_error("unexceped num for head");
+		if (this->D != D) {
+			this->D = D;
+			Wq = Tensor::randn({ D, D });
+			Wk = Tensor::randn({ D, D });
+			Wv = Tensor::randn({ D, D });
+			Wo = Tensor::randn({ D, D });
+			dq = Tensor::zero({ D, D });
+			dk = Tensor::zero({ D, D });
+			dv = Tensor::zero({ D, D });
+			do_ = Tensor::zero({ D, D });
+			mq = Tensor::zero({ D, D });
+			mk = Tensor::zero({ D, D });
+			mv = Tensor::zero({ D, D });
+			mo = Tensor::zero({ D, D });
+			vq = Tensor::zero({ D, D });
+			vk = Tensor::zero({ D, D });
+			vv = Tensor::zero({ D, D });
+			vo = Tensor::zero({ D, D });
+		}
+	}
+private:
+	size_t D = 0, H = 0;
+	Tensor Wq, Wk, Wv, Wo;
+	Tensor dq, dk, dv, do_, mq, mk, mv, mo, vq, vk, vv, vo;
+	Tensor x, Q, K, V, P, C;
+};
+
+class LayerNormOp : public Operator
+{
+public:
+	struct LayerNormConfig { float eps; };
+public:
+	LayerNormOp(const LayerNormConfig& config) : eps(config.eps) {}
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+	virtual QVector<OperatorParam> getParams() override {
+		return {
+			{ &gamma, &dw, &mw, &vw, OptimizerConfig::ADAMW },
+			{ &beta, &db, &mb, &vb, OptimizerConfig::ADAMW }
+		};
+	}
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		auto& x = matrixes[0];
+		int N = x.dim(x.rank() - 1);
+		int M = x.size() / N;
+		miu = x.sumRows(1.0f / N);
+		auto t = x - miu;
+		var = (t * t).sumRows(1.0f / N);
+
+	}
+private:
+	float eps;
+	Tensor gamma, beta;
+	Tensor dw, db, mw, mb, vw, vb;
+	Tensor miu, var, xhat, sd;
 };

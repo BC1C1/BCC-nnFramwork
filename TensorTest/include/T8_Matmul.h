@@ -77,7 +77,7 @@ inline std::vector<float> refMatmulBatch(const std::vector<float>& a,
     return c;
 }
 
-inline Tensor makeTensorShape(std::initializer_list<int> shape, unsigned seed,
+inline Tensor makeTensorShape(std::initializer_list<size_t> shape, unsigned seed,
                               float lo = -1.0f, float hi = 1.0f)
 {
     Tensor t(shape);

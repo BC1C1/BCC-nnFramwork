@@ -66,84 +66,64 @@ void Model::setValidRadio(double ratio) {
 
 void Model::addLinear(const QString& name, size_t I, size_t O) {
 	auto obj = makeShared<LinearOperatorNode>(I, O);
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addReLU(const QString& name) {
 	auto obj = makeShared<ReluOperatorNode>();
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addConv2D(const QString& name, size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding) {
 	auto obj = makeShared<Conv2DOperatorNode>(H, W, I, O, K, stride, padding);
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding) {
 	auto obj = makeShared<MaxPool2DOperatorNode>(H, W, C, K, stride, padding);
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding, bool isCountPad)
 {
 	auto obj = makeShared<AvgPool2DOperatorNode>(H, W, C, K, stride, padding, isCountPad);
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addFlatten(const QString& name)
 {
 	auto obj = makeShared<FlattenOperatorGNode>();
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addAdd(const QString& name)
 {
 	auto obj = makeShared<AddOpGNode>();
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
 }
 
 void Model::addBatchNorm(const QString& name, size_t C, float momentum, float eps)
 {
 	auto obj = makeShared<BatchNormGNode>(C, momentum, eps);
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	registerLayer(obj, name);
+}
+
+void Model::addEmbedding(const QString& name, size_t V, size_t D)
+{
+	auto obj = makeShared<EmbeddingGNode>(V, D);
+	registerLayer(obj, name);
+}
+
+void Model::addAttention(const QString& name, size_t H)
+{
+	auto obj = makeShared<AttentionGNode>(H);
+	registerLayer(obj, name);
 }
 
 GPointer Model::getLayer(const QString& name) {
 	auto iter = layers.find(name);
 	if (iter == layers.end())
-		throw std::runtime_error("layer already exists: " + name.toStdString());
+		throw std::runtime_error("layer do not exists: " + name.toStdString());
 	return iter.value();
 }
 
@@ -169,6 +149,15 @@ void Model::run() {
 	core.compile();
 	core.setOutputFunc(outputFunc);
 	core.run();
+}
+
+void Model::registerLayer(GPointer obj, const QString& name)
+{
+	obj->setName(name);
+	auto iter = layers.find(name);
+	if (iter == layers.end())
+		layers[name] = obj;
+	else throw std::runtime_error("layer already exists: " + name.toStdString());
 }
 
 void Model::buildGraph() {

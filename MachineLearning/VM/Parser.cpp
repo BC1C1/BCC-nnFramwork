@@ -258,6 +258,15 @@ QVector<APointer> Parser::parseAllDefines() {
 			statements.append(d);
 			break;
 		}
+		case GNodeType::Attention: {
+			auto obj = (AttentionGNode*)(op.get());
+			QString name = "AttentionOperator";
+			QVariantHash configData;
+			configData["H"] = obj->H;
+			auto d = makeShared<OperatorDefineANode>(name, obj->name, std::move(configData));
+			statements.append(d);
+			break;
+		}
 		case GNodeType::Variable:
 		default:
 			break;

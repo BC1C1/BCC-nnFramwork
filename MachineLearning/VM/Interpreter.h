@@ -112,7 +112,7 @@ private:
 	void registerAllBuiltin();
 	void registerCos();
 	void registerPrint();
-	OutputCallBackType printFunc = [](const QString& info) {std::cout << info.toStdString(); };
+	OutputCallBackType printFunc;
 private:
 	QStack<pointer> valueStack;
 	QStack<QSharedPointer<CallFrameObject>> callFrameStack;

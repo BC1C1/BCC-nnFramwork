@@ -87,7 +87,8 @@ inline std::vector<float> refMHAForward(const std::vector<float>& x,
                                         const std::vector<float>& wq,
                                         const std::vector<float>& wk,
                                         const std::vector<float>& wv,
-                                        int B, int S, int D, int H)
+                                        int B, int S, int D, int H,
+                                        const std::vector<float>* wo = nullptr)
 {
     if (H <= 0 || D % H != 0) throw std::runtime_error("refMHAForward: D 必须能被 H 整除");
     const int dh = D / H;
@@ -147,7 +148,60 @@ inline std::vector<float> refMHAForward(const std::vector<float>& x,
                 }
         }
     }
-    return out;
+    if (wo == nullptr) return out;
+
+    // 可选的输出投影 O = C·Wo。算子层有这一层，参照就必须也有，
+    // 否则 dWo 那条梯度根本没有可比的数值参照。
+    std::vector<float> proj((size_t)B * S * D, 0.0f);
+    for (int b = 0; b < B; ++b)
+        for (int i = 0; i < S; ++i)
+            for (int j = 0; j < D; ++j) {
+                double acc = 0.0;
+                for (int e = 0; e < D; ++e)
+                    acc += (double)out[(size_t)b * S * D + (size_t)i * D + e]
+                         * (double)(*wo)[(size_t)e * D + j];
+                proj[(size_t)b * S * D + (size_t)i * D + j] = (float)acc;
+            }
+    return proj;
+}
+
+// loss = Σ O ⊙ G，用来做中心差分
+inline double refMHALoss(const std::vector<float>& x,
+                         const std::vector<float>& wq,
+                         const std::vector<float>& wk,
+                         const std::vector<float>& wv,
+                         const std::vector<float>& wo,
+                         const std::vector<float>& g,
+                         int B, int S, int D, int H)
+{
+    const std::vector<float> o = refMHAForward(x, wq, wk, wv, B, S, D, H, &wo);
+    double s = 0.0;
+    for (size_t i = 0; i < o.size(); ++i) s += (double)o[i] * (double)g[i];
+    return s;
+}
+
+// 对一个 vector 的每个元素做中心差分。loss 用 lambda 传进来，这样
+// "被扰动的那份"和"loss 里读的那份"天然是同一个对象，不会像固定签名那样
+// 传错位置（T17 里就踩过一次：param 传 px、x 传 hx，数值梯度全成 0 了）。
+template <typename LossFn>
+inline std::vector<float> centralDiffOf(std::vector<float>& param, LossFn loss)
+{
+    const double eps = 1e-2;
+    std::vector<float> num(param.size());
+
+    for (size_t i = 0; i < param.size(); ++i) {
+        const float save = param[i];
+
+        param[i] = save + (float)eps;
+        const double lp = loss();
+
+        param[i] = save - (float)eps;
+        const double lm = loss();
+
+        param[i] = save;
+        num[i] = (float)((lp - lm) / (2.0 * eps));
+    }
+    return num;
 }
 
 // ---------------------------------------------------------------------------
@@ -169,10 +223,10 @@ inline std::vector<float> refMHAForward(const std::vector<float>& x,
 // ---------------------------------------------------------------------------
 inline Tensor mhaForwardOnTensor(const Tensor& x,
                                  const Tensor& wq, const Tensor& wk, const Tensor& wv,
-                                 int B, int S, int D, int H)
+                                 size_t B, size_t S, size_t D, size_t H)
 {
     if (H <= 0 || D % H != 0) throw std::runtime_error("mhaForwardOnTensor: D 必须能被 H 整除");
-    const int dh = D / H;
+    const size_t dh = D / H;
 
     auto splitHeads = [&](const Tensor& t) {
         return t.reshape({ B, S, H, dh })
@@ -328,11 +382,150 @@ inline void t18_3()
     }
 }
 
+// ---------------------------------------------------------------------------
+// T18.4 MultiHeadAttentionOp::forward 对参照
+//
+// 这一条才是"多头"这件事真正的验收：T18.2 验的是语义，这里验的是算子。
+// 前面那些全绿、这一条红，是完全可能的，而且已经发生过——T18 一开始只测
+// mhaForwardOnTensor，算子有 bug 也照样绿。
+//
+// H 取 2 和 4：D=8 时 dh 分别是 4 和 2，两个头的缩放系数差得够远，
+// 谁把 1/sqrt(dh) 写成 1/sqrt(D) 或者 1/sqrt(H) 都会在这一条现形。
+// ---------------------------------------------------------------------------
+inline void t18_4()
+{
+    printf("-- T18.4 MultiHeadAttentionOp::forward 对参照（H = 2 / 4）\n");
+    const int B = 2, S = 5, D = 8;
+    const int heads[] = { 1, 2, 4 };
+
+    const std::vector<float> hx = makeData((size_t)B * S * D, 1851, -1.0f, 1.0f);
+    Tensor x({ B, S, D });
+    upload(x, hx);
+
+    for (size_t H : heads) {
+        MultiHeadAttentionOp op(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H });
+        Operator& base = op;
+
+        QVector<Tensor> y;
+        try {
+            y = base.forward({ x }, true);
+        }
+        catch (const std::exception& e) {
+            T_CHECK(false, "H=%d 时 forward 抛出异常：%s", H, e.what());
+            continue;
+        }
+        if (!runAndCheck("MultiHeadAttentionOp::forward")) {
+            T_CHECK(false, "H=%d 时 kernel 失败", H);
+            continue;
+        }
+        if (y.size() != 1) { T_CHECK(false, "H=%d 时 forward 应返回 1 个张量", H); continue; }
+
+        printf("     H=%d  %s\n", H, describe(y[0]).c_str());
+
+        T_CHECK(y[0].rank() == 3, "H=%d 时输出 rank 应为 3，实际 %d", H, y[0].rank());
+        if (y[0].rank() != 3) continue;
+        T_CHECK((int)y[0].dim(0) == B && (int)y[0].dim(1) == S && (int)y[0].dim(2) == D,
+                "H=%d 时输出形状应为 {%d,%d,%d}，实际 {%d,%d,%d}",
+                H, B, S, D, (int)y[0].dim(0), (int)y[0].dim(1), (int)y[0].dim(2));
+
+        // forward 之后 reshape() 才建权重，现在才能读
+        auto params = op.getParams();
+        if (params.size() != 4) { T_CHECK(false, "H=%d 时 getParams 应返回 4 组", H); continue; }
+
+        const std::vector<float> hwq = download(*params[0].w);
+        const std::vector<float> hwk = download(*params[1].w);
+        const std::vector<float> hwv = download(*params[2].w);
+        const std::vector<float> hwo = download(*params[3].w);
+
+        expectVec(download(y[0]), refMHAForward(hx, hwq, hwk, hwv, B, S, D, H, &hwo),
+                  1e-4, "MHA op forward");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// T18.5 MultiHeadAttentionOp::backward：dx / dWq / dWk / dWv / dWo 对中心差分
+//
+// 走的是 T17.3 那套：固定 loss = Σ O ⊙ G，对每个参数做 (f(θ+ε) - f(θ-ε))/2ε。
+// 不推公式，因为多头反向里 Q/K/V 要拆成头、dZ 要拼回去，推一遍再实现一遍
+// 等于把同一个东西错两次。
+//
+// 参照里加了 Wo，所以 dWo 也有得比；这一项要是错，通常错在 C 的 view 顺序
+// （(B,S,D) 直接当 (B*S,D) 是对的，反过来 permute 之后再 view 就废了）。
+// ---------------------------------------------------------------------------
+inline void t18_5()
+{
+    printf("-- T18.5 MultiHeadAttentionOp::backward（H=2，中心差分）\n");
+    const int B = 2, S = 4, D = 8, H = 2;
+
+    const std::vector<float> hx = makeData((size_t)B * S * D, 1861, -1.0f, 1.0f);
+    Tensor x({ B, S, D });
+    upload(x, hx);
+
+    MultiHeadAttentionOp op(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H });
+    Operator& base = op;
+
+    QVector<Tensor> y;
+    try {
+        y = base.forward({ x }, true);
+    }
+    catch (const std::exception& e) {
+        T_CHECK(false, "forward 抛出异常：%s", e.what());
+        return;
+    }
+    if (!runAndCheck("MultiHeadAttentionOp forward")) { T_CHECK(false, "forward 失败"); return; }
+    if (y.size() != 1 || y[0].rank() != 3) {
+        T_CHECK(false, "forward 输出不是 (B,S,D)，backward 无法按约定解析");
+        return;
+    }
+
+    auto params = op.getParams();
+    if (params.size() != 4) { T_CHECK(false, "getParams 应返回 4 组，实际 %d", params.size()); return; }
+
+    std::vector<float> pq = download(*params[0].w);
+    std::vector<float> pk = download(*params[1].w);
+    std::vector<float> pv = download(*params[2].w);
+    std::vector<float> po = download(*params[3].w);
+
+    // loss = Σ O ⊙ G，则 dL/dO = G
+    const std::vector<float> hg = makeData((size_t)B * S * D, 1871, -1.0f, 1.0f);
+    Tensor g({ B, S, D });
+    upload(g, hg);
+
+    QVector<Tensor> d;
+    try {
+        d = base.backward({ g });
+    }
+    catch (const std::exception& e) {
+        T_CHECK(false, "backward 抛出异常：%s", e.what());
+        return;
+    }
+    if (!runAndCheck("MultiHeadAttentionOp::backward")) { T_CHECK(false, "backward 失败"); return; }
+    if (d.size() != 1) { T_CHECK(false, "backward 应返回 1 个张量，实际 %d", d.size()); return; }
+
+    // lambda 捕获全部引用：扰动谁，loss 里读到的就是谁
+    std::vector<float> px = hx;
+    auto L = [&]() { return refMHALoss(px, pq, pk, pv, po, hg, B, S, D, H); };
+
+    const std::vector<float> numDx  = centralDiffOf(px, L);
+    const std::vector<float> numWq  = centralDiffOf(pq, L);
+    const std::vector<float> numWk  = centralDiffOf(pk, L);
+    const std::vector<float> numWv  = centralDiffOf(pv, L);
+    const std::vector<float> numWo  = centralDiffOf(po, L);
+
+    expectVec(download(d[0]), numDx, 1e-2, "MHA dx");
+    expectVec(download(*params[0].g), numWq, 1e-2, "MHA dWq");
+    expectVec(download(*params[1].g), numWk, 1e-2, "MHA dWk");
+    expectVec(download(*params[2].g), numWv, 1e-2, "MHA dWv");
+    expectVec(download(*params[3].g), numWo, 1e-2, "MHA dWo");
+}
+
 inline void runT18()
 {
     t18_1();
     t18_2();
     t18_3();
+    t18_4();
+    t18_5();
 }
 
 #else
