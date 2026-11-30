@@ -14,7 +14,7 @@ double CrossEntropyLoss::forward(const Tensor& pred, const Tensor& real)
     reshape(pred);
     launchLabelSmoothingKernel(real.data(), oneHotCache.data(), real.size(), eps, N);
     launchLogSoftmax(pred.data(), softmaxCache.data(), logsoftmaxCache.data(), M, N);
-    launchElementwiseMulInPlace(logsoftmaxCache.data(), oneHotCache.data(), oneHotCache.size());
+    logsoftmaxCache *= oneHotCache;
     double sum = launchSumKernel(logsoftmaxCache.data(), logsoftmaxCache.size()); 
     return -sum / M;
 }
@@ -22,7 +22,7 @@ double CrossEntropyLoss::forward(const Tensor& pred, const Tensor& real)
 Tensor CrossEntropyLoss::backward()
 {
     size_t rows = softmaxCache.dim(0);
-    launchSubInPlace(softmaxCache.data(), oneHotCache.data(), softmaxCache.size());
+    softmaxCache -= oneHotCache;
     launchScaleMulInPlace(softmaxCache.data(), softmaxCache.size(), 1.0 / rows);
     return softmaxCache;
 }

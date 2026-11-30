@@ -847,12 +847,11 @@ private:
 	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == getInputCount());
 		auto& x = matrixes[0];
-		int N = x.dim(x.rank() - 1);
-		int M = x.size() / N;
-		miu = x.sumRows(1.0f / N);
-		auto t = x - miu;
-		var = (t * t).sumRows(1.0f / N);
-
+		auto D = x.dim(-1);
+		miu = x.mean(-1, true);			// (... 1)
+		auto t = x - miu;					// (... D)
+		var = (t * t).mean(-1, true);	// (... 1)
+		
 	}
 private:
 	float eps;

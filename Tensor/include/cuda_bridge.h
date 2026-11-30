@@ -7,30 +7,76 @@
 // ============================================================================
 
 extern "C" {
+	void launchAdd1D(float* a, const float* b, float* c, size_t n);
+	void launchSub1D(float* a, const float* b, float* c, size_t n);
+	void launchMul1D(float* a, const float* b, float* c, size_t n);
+	void launchDiv1D(float* a, const float* b, float* c, size_t n);
+	void launchAdd1DInplace(float* a, const float* b, size_t n);
+	void launchSub1DInplace(float* a, const float* b, size_t n);
+	void launchMul1DInplace(float* a, const float* b, size_t n);
+	void launchDiv1DInplace(float* a, const float* b, size_t n);
+
+	void launchAdd2D(float* a, const float* b, float* c,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchSub2D(float* a, const float* b, float* c,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchMul2D(float* a, const float* b, float* c,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchDiv2D(float* a, const float* b, float* c,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchAdd2DInplace(float* a, const float* b,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchSub2DInplace(float* a, const float* b,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchMul2DInplace(float* a, const float* b,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+	void launchDiv2DInplace(float* a, const float* b,
+		size_t M, size_t N, size_t as0, size_t as1, size_t bs0, size_t bs1);
+
+	void launchAddmD(float* a, const float* b, float* c, size_t rank,
+		Array as, Array bs, Array cs, size_t total);
+	void launchSubmD(float* a, const float* b, float* c, size_t rank,
+		Array as, Array bs, Array cs, size_t total);
+	void launchMulmD(float* a, const float* b, float* c, size_t rank,
+		Array as, Array bs, Array cs, size_t total);
+	void launchDivmD(float* a, const float* b, float* c, size_t rank,
+		Array as, Array bs, Array cs, size_t total);
+	void launchAddmDInplace(float* a, const float* b, size_t rank,
+		Array as, Array bs, size_t total);
+	void launchSubmDInplace(float* a, const float* b, size_t rank,
+		Array as, Array bs, size_t total);
+	void launchMulmDInplace(float* a, const float* b, size_t rank,
+		Array as, Array bs, size_t total);
+	void launchDivmDInplace(float* a, const float* b, size_t rank,
+		Array as, Array bs, size_t total);
+
+}
+
+extern "C" {
 	void launchGather(const float* src, float* dst, size_t offset, int rank,
 		std::array<size_t, MAX_RANK> shape, std::array<size_t, MAX_RANK> stride, size_t numel);
 	void launchFillInplace(float* g, size_t n, float value);
-	void launchAdd(float* ga, float* gb, float* gc, size_t n);
-	void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
-	void launchAddInPlace1D(float* ga, float* gb, size_t n);
-	void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
-		int as0, int as1, int bs0, int bs1);
-	void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
-		int as0, int as1, int bs0, int bs1);
-	void launchAddBroadcast(float* ga, float* gb, float* gc,
-		int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
-	void launchSubBroadcast(float* ga, float* gb, float* gc,
-		int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
-	void launchSub(float* ga, float* gb, float* gc, size_t n);
-	void launchSubInPlace(float* ga, float* gb, size_t n);
+	//void launchAdd(float* ga, float* gb, float* gc, size_t n);
+	//void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
+	//void launchAddInPlace1D(float* ga, float* gb, size_t n);
+	//void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+	//	int as0, int as1, int bs0, int bs1);
+	//void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+	//	int as0, int as1, int bs0, int bs1);
+	//void launchAddBroadcast(float* ga, float* gb, float* gc,
+	//	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
+	//void launchSubBroadcast(float* ga, float* gb, float* gc,
+	//	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
+	//void launchSub(float* ga, float* gb, float* gc, size_t n);
+	//void launchSubInPlace(float* ga, float* gb, size_t n);
 	void launchScaleMul(float* ga, float* gb, size_t n, float value);
 	void launchScaleMulInPlace(float* g, size_t n, float value);
-	void launchElementwiseMul(float* ga, float* gb, float* gc, size_t n);
-	void launchElementwiseMul2DWithBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
-		int as0, int as1, int bs0, int bs1);
-	void launchElementwiseMulInPlace(float* ga, float* gb, size_t n);
-	void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
-		int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
+	//void launchElementwiseMul(float* ga, float* gb, float* gc, size_t n);
+	//void launchElementwiseMul2DWithBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
+	//	int as0, int as1, int bs0, int bs1);
+	//void launchElementwiseMulInPlace(float* ga, float* gb, size_t n);
+	//void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
+	//	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
 	void launchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K,
 		size_t BM, size_t BN, size_t BK);
 	void launchBatchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
@@ -51,6 +97,8 @@ extern "C" {
 	void launchSumRowsWrap(float* ga, float* gb, size_t M, size_t N, float scale);
 	void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K);
 	double launchSumKernel(float* g, size_t n);
+	void launchSumAxis(const float* ga, float* gb, int axis, int L, int64_t out_nel,
+		std::array<size_t, MAX_RANK> S, std::array<size_t, MAX_RANK> T, int rank, float scale = 1.0f);
 	void launchIm2col(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,
 		size_t ksize, size_t stride, size_t padding);
 	void launchCol2im(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,

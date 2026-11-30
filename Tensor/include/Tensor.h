@@ -174,7 +174,7 @@ public:
 	View getView() const { return view_; }
 	const Array& shape() const { return view_.getShape(); }
 	std::array<size_t, MAX_RANK> getShapeArray() const { return view_.getShapeArray(); }
-	size_t dim(size_t idx) const { return shape()[idx]; /*其实要检查*/ }
+	size_t dim(int64_t idx) const;
 	const Array& strides() const { return view_.getStrides(); }
 	std::array<size_t, MAX_RANK> getStrideArray() const { return view_.getStrideArray(); }
 	size_t offset() const { return view_.getOffset(); }
@@ -199,29 +199,22 @@ public:
 	static Tensor randn(const Array& shape, float scale = 1.0f);
 	void fill(float value);                                  // 原地
 
-	static Tensor add(const Tensor& A, const Tensor& B);
-	static Tensor sub(const Tensor& A, const Tensor& B);
 	static Tensor scaleMul(const Tensor& A, float value);
-	static void iadd(Tensor& A, const Tensor& B);
-	static Tensor elementwiseMul(const Tensor& A, const Tensor& B);
+
 	static Tensor matmul(const Tensor& A, const Tensor& B);
 	static Tensor relu(const Tensor& input);
 	static Tensor relu_b(const Tensor& grad, const Tensor& cache);
 	Tensor sumRows(float scale = 1.0f) const;   // {M,N} -> {M,1}
 	Tensor sumCols() const;   // {M,N} -> {1,N}
 	double sum() const;       // 全元素和
-	Tensor sum(int axis, bool keepdim = false) const;
+	Tensor sum(int axis, bool keepdim = false, float scale = 1.0f) const;
+	Tensor mean(int axis, bool keepdim = false) const;
 	Tensor im2col(size_t N, size_t C, size_t H, size_t W, size_t ksize, size_t stride, size_t padding = 0) const;
 	Tensor col2im(size_t N, size_t C, size_t H, size_t W, size_t ksize, size_t stride, size_t padding = 0) const;
 	Tensor sliceRowsByIndex(const std::vector<size_t>& indexes) const;
 	Tensor sliceRowsByIndex(size_t* indexes, size_t n) const;
 
-	Tensor operator+(const Tensor& other) const;
-	Tensor operator-(const Tensor& other) const;
-	Tensor& operator+=(const Tensor& other);
-	Tensor operator*(const Tensor& other) const;
 	Tensor operator*(float value) const;
-	Tensor elementwiseMul(const Tensor& other) const;
 	Tensor matmul(const Tensor& other) const;
 	float* data() const {
 		return data_gpu() + offset();
@@ -262,7 +255,104 @@ public:
 		view_ = View(0, shape, stride);
 		storage = Storage(l);
 	}
-	;
+private:
+	// element wise
+	enum class EW_TYPE { ADD, SUB, MUL, DIV };
+	template <EW_TYPE type>
+	static Tensor __ew__(const Tensor& A, const Tensor& B) {
+		if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
+			Tensor C(A.shape());
+			if		constexpr (type == EW_TYPE::ADD) launchAdd1D(A.data(), B.data(), C.data(), A.size());
+			else if constexpr (type == EW_TYPE::SUB) launchSub1D(A.data(), B.data(), C.data(), A.size());
+			else if constexpr (type == EW_TYPE::MUL) launchMul1D(A.data(), B.data(), C.data(), A.size());
+			else if constexpr (type == EW_TYPE::DIV) launchDiv1D(A.data(), B.data(), C.data(), A.size());
+			else static_assert(type == EW_TYPE::ADD, "unhandled EW_TYPE");
+			return C;
+		}
+		View targetView = A.view_.broadcastShape(B.view_);
+		if (!targetView.isValid())
+			throw std::runtime_error("cannot broadcast");
+		auto a = A.broadcastTo(targetView);
+		auto b = B.broadcastTo(targetView);
+		Tensor C(targetView.getShape());
+		if (a.isMatrix() && b.isMatrix()) {
+			if		constexpr (type == EW_TYPE::ADD)	launchAdd2D(a.data(), b.data(), C.data(),
+				C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
+			else if constexpr (type == EW_TYPE::SUB)	launchSub2D(a.data(), b.data(), C.data(),
+				C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
+			else if constexpr (type == EW_TYPE::MUL)	launchMul2D(a.data(), b.data(), C.data(),
+				C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
+			else if constexpr (type == EW_TYPE::DIV)	launchDiv2D(a.data(), b.data(), C.data(),
+				C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
+			else static_assert(type == EW_TYPE::ADD, "unhandled EW_TYPE");
+			return C;
+		}
+		if		constexpr (type == EW_TYPE::ADD)	launchAddmD(a.data(), b.data(), C.data(), a.rank(),
+			a.getStrideArray(), b.getStrideArray(), C.getStrideArray(), C.size());
+		else if constexpr (type == EW_TYPE::SUB)	launchSubmD(a.data(), b.data(), C.data(), a.rank(),
+			a.getStrideArray(), b.getStrideArray(), C.getStrideArray(), C.size());
+		else if constexpr (type == EW_TYPE::MUL)	launchMulmD(a.data(), b.data(), C.data(), a.rank(),
+			a.getStrideArray(), b.getStrideArray(), C.getStrideArray(), C.size());
+		else if constexpr (type == EW_TYPE::DIV)	launchDivmD(a.data(), b.data(), C.data(), a.rank(),
+			a.getStrideArray(), b.getStrideArray(), C.getStrideArray(), C.size());
+		else static_assert(type == EW_TYPE::ADD, "unhandled EW_TYPE");
+		return C;
+	}
+	template <typename EW_TYPE type>
+	static Tensor& __ew_inplace__(Tensor& A, const Tensor& B) {
+		A.detach();
+		if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
+			if		constexpr (type == EW_TYPE::ADD) launchAdd1DInplace(A.data(), B.data(), A.size());
+			else if constexpr (type == EW_TYPE::SUB) launchSub1DInplace(A.data(), B.data(), A.size());
+			else if constexpr (type == EW_TYPE::MUL) launchMul1DInplace(A.data(), B.data(), A.size());
+			else if constexpr (type == EW_TYPE::DIV) launchDiv1DInplace(A.data(), B.data(), A.size());
+			else static_assert(type == EW_TYPE::ADD, "unhandled EW_TYPE");
+			return A;
+		}
+		View targetView = A.view_.broadcastShape(B.view_);
+		if (!targetView.isValid() || !targetView.isSameShape(A.view_))
+			throw std::runtime_error("cannot broadcast");
+		auto b = B.broadcastTo(targetView);
+		if (A.isMatrix() && b.isMatrix()) {
+			if		constexpr (type == EW_TYPE::ADD)	launchAdd2DInplace(A.data(), b.data(),
+				A.dim(0), A.dim(1), A.strides()[0], A.strides()[1], b.strides()[0], b.strides()[1]);
+			else if constexpr (type == EW_TYPE::SUB)	launchSub2DInplace(A.data(), b.data(),
+				A.dim(0), A.dim(1), A.strides()[0], A.strides()[1], b.strides()[0], b.strides()[1]);
+			else if constexpr (type == EW_TYPE::MUL)	launchMul2DInplace(A.data(), b.data(),
+				A.dim(0), A.dim(1), A.strides()[0], A.strides()[1], b.strides()[0], b.strides()[1]);
+			else if constexpr (type == EW_TYPE::DIV)	launchDiv2DInplace(A.data(), b.data(),
+				A.dim(0), A.dim(1), A.strides()[0], A.strides()[1], b.strides()[0], b.strides()[1]);
+			else static_assert(type == EW_TYPE::ADD, "unhandled EW_TYPE");
+			return A;
+		}
+		if		constexpr (type == EW_TYPE::ADD)	launchAddmDInplace(A.data(), b.data(), A.rank(),
+			A.getStrideArray(), b.getStrideArray(), A.size());
+		else if constexpr (type == EW_TYPE::SUB)	launchSubmDInplace(A.data(), b.data(), A.rank(),
+			A.getStrideArray(), b.getStrideArray(), A.size());
+		else if constexpr (type == EW_TYPE::MUL)	launchMulmDInplace(A.data(), b.data(), A.rank(),
+			A.getStrideArray(), b.getStrideArray(), A.size());
+		else if constexpr (type == EW_TYPE::DIV)	launchDivmDInplace(A.data(), b.data(), A.rank(),
+			A.getStrideArray(), b.getStrideArray(), A.size());
+		else static_assert(type == EW_TYPE::ADD, "unhandled EW_TYPE");
+		return A;
+	}
+public:
+	static Tensor add_ew(const Tensor& A, const Tensor& B);
+	static Tensor sub_ew(const Tensor& A, const Tensor& B);
+	static Tensor mul_ew(const Tensor& A, const Tensor& B);
+	static Tensor div_ew(const Tensor& A, const Tensor& B);
+	static Tensor& add_ew_inplace(Tensor& A, const Tensor& B);
+	static Tensor& sub_ew_inplace(Tensor& A, const Tensor& B);
+	static Tensor& mul_ew_inplace(Tensor& A, const Tensor& B);
+	static Tensor& div_ew_inplace(Tensor& A, const Tensor& B);
+	Tensor operator+(const Tensor& other) const;
+	Tensor operator-(const Tensor& other) const;
+	Tensor operator*(const Tensor& other) const;
+	Tensor operator/(const Tensor& other) const;
+	Tensor& operator+=(const Tensor& other);
+	Tensor& operator-=(const Tensor& other);
+	Tensor& operator*=(const Tensor& other);
+	Tensor& operator/=(const Tensor& other);
 private:
 	Storage storage;
 	View view_;

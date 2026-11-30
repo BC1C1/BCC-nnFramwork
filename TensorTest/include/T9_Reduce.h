@@ -237,6 +237,116 @@ inline void t9_6()
     expectVec(gotC, wantC, kFloatTol, "转置视图上的 sumCols");
 }
 
+// ---------------------------------------------------------------------------
+// T9.7 sum(axis, keepdim)：任意维求和
+//
+// sumRows/sumCols 只覆盖了 2D 的两条边，而 LayerNorm、广播规约、沿特征维求
+// 方差，要的都是"任意轴"。这里用一个 3D 张量把三条轴全走一遍，keepdim 开和关
+// 各一次——keepdim 这条尤其要测，因为反向要靠它把梯度广播回去，形状差一维就是
+// 静默算错。
+//
+// 交叉验证是这一条的重点：2D 时 sum(1) 必须等于 sumRows()、sum(0) 必须等于
+// sumCols()。那两条是 T9.1/T9.2 早就验过的独立实现，对得上就不太可能两边同时错。
+// ---------------------------------------------------------------------------
+inline std::vector<float> refSumAxis(const std::vector<float>& in,
+                                     const std::vector<int>& shape, int axis)
+{
+    const int r = (int)shape.size();
+    int outer = 1, inner = 1;
+    for (int i = 0; i < axis; ++i) outer *= shape[i];
+    for (int i = axis + 1; i < r; ++i) inner *= shape[i];
+    const int n = shape[axis];
+
+    std::vector<float> out((size_t)outer * (size_t)inner, 0.0f);
+    for (int o = 0; o < outer; ++o)
+        for (int k = 0; k < n; ++k)
+            for (int i = 0; i < inner; ++i)
+                out[(size_t)o * inner + i] += in[((size_t)o * n + k) * inner + i];
+    return out;
+}
+
+inline void t9_7()
+{
+    printf("-- T9.7 sum(axis, keepdim)：3D 三条轴 + 与 sumRows/sumCols 交叉验证\n");
+    const int B = 2, S = 3, D = 4;
+    const std::vector<float> h = makeData((size_t)B * S * D, 901, -1.0f, 1.0f);
+    Tensor a({ B, S, D });
+    upload(a, h);
+
+    const std::vector<int> shape = { B, S, D };
+
+    // keepdim = true：只把 axis 那一维压成 1，rank 不变
+    for (int axis = 0; axis < 3; ++axis) {
+        Tensor r = a.sum(axis, true);
+        if (!runAndCheck("sum(axis,true)")) { T_CHECK(false, "axis=%d kernel 失败", axis); continue; }
+
+        T_CHECK(r.rank() == 3, "axis=%d keepdim=true 时 rank 应保持 3，实际 %d", axis, r.rank());
+        for (int i = 0; i < r.rank() && i < 3; ++i) {
+            const size_t want = (i == axis) ? 1u : (size_t)shape[i];
+            T_CHECK(r.dim(i) == want, "axis=%d keepdim=true 时 dim(%d) 应为 %zu，实际 %zu",
+                    axis, i, want, r.dim(i));
+        }
+        expectVec(download(r), refSumAxis(h, shape, axis), kFloatTol, "sum(axis,true)");
+    }
+
+    // keepdim = false：该维整个消失，rank 减一
+    for (int axis = 0; axis < 3; ++axis) {
+        Tensor r = a.sum(axis, false);
+        if (!runAndCheck("sum(axis,false)")) { T_CHECK(false, "axis=%d kernel 失败", axis); continue; }
+
+        T_CHECK(r.rank() == 2, "axis=%d keepdim=false 时 rank 应为 2，实际 %d", axis, r.rank());
+        expectVec(download(r), refSumAxis(h, shape, axis), kFloatTol, "sum(axis,false)");
+    }
+
+    // 负 axis：-1 应当等价于最后一维
+    {
+        Tensor r1 = a.sum(-1, false);
+        Tensor r2 = a.sum(2, false);
+        if (runAndCheck("sum(-1)"))
+            expectVec(download(r1), download(r2), kExactTol, "sum(-1) 对 sum(2)");
+    }
+
+    // 越界 axis 必须抛
+    {
+        bool threw = false;
+        try { Tensor r = a.sum(3, false); (void)r; }
+        catch (const std::exception&) { threw = true; }
+        T_CHECK(threw, "axis=3 超出 rank=3，应当抛异常");
+    }
+
+    // 交叉验证：2D 上 sum(1) == sumRows()，sum(0) == sumCols()
+    {
+        const int M = 5, N = 7;
+        Tensor m({ M, N });
+        upload(m, makeData((size_t)M * N, 902, -1.0f, 1.0f));
+
+        Tensor s1 = m.sum(1, false);   // {M}
+        Tensor s0 = m.sum(0, false);   // {N}
+        if (runAndCheck("2D sum")) {
+            expectVec(download(s1), download(m.sumRows()), kFloatTol, "sum(1) 对 sumRows");
+            expectVec(download(s0), download(m.sumCols()), kFloatTol, "sum(0) 对 sumCols");
+        }
+    }
+
+    // 非连续输入：转置视图上求和，仍要和 sumCols/sumRows 一致
+    //
+    // 和 T9.6 是同一类契约。sum(axis) 内部直接拿 data() 配 strideArray 去索引，
+    // 如果 kernel 里假设了行主序而没用 stride，这里会读出"看起来合理但错位"的数，
+    // 不会崩。
+    {
+        Tensor m({ 4, 5 });
+        upload(m, makeData(20, 903, -1.0f, 1.0f));
+        Tensor t = m.transpose();      // 逻辑 {5,4}，非连续
+
+        Tensor s1 = t.sum(1, false);   // 沿最后一维
+        Tensor s0 = t.sum(0, false);
+        if (runAndCheck("非连续 sum")) {
+            expectVec(download(s1), download(t.sumRows()), kFloatTol, "转置视图 sum(1) 对 sumRows");
+            expectVec(download(s0), download(t.sumCols()), kFloatTol, "转置视图 sum(0) 对 sumCols");
+        }
+    }
+}
+
 inline void runT9()
 {
     t9_1();
@@ -245,6 +355,7 @@ inline void runT9()
     t9_4();
     t9_5();
     t9_6();
+    t9_7();
 }
 
 #else

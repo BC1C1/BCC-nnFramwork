@@ -11,6 +11,12 @@ Tensor Tensor::clone() const {
     }
     return ret;
 }
+size_t Tensor::dim(int64_t idx) const
+{
+    idx = idx < 0 ? idx + rank() : idx;
+    if (idx < 0 || idx >= rank()) throw std::runtime_error("index out of range when get dim");
+    return shape()[idx];
+}
 
 Tensor Tensor::broadcastTo(const View& target, int ignoreTail) const
 {
@@ -136,54 +142,6 @@ void Tensor::fill(float value)
     launchFillInplace(data(), size(), value);
 }
 
-Tensor Tensor::add(const Tensor& A, const Tensor& B)
-{
-    // 如果形状相同且连续，走最简单的模式
-    if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
-        Tensor C(A.shape());
-        launchAdd(A.data(), B.data(), C.data(), A.size());
-        return C;
-    }
-    View targetView = A.view_.broadcastShape(B.view_);
-    if (!targetView.isValid())
-        throw std::runtime_error("cannot broadcast");
-    auto a = A.broadcastTo(targetView);
-    auto b = B.broadcastTo(targetView);
-    Tensor C(targetView.getShape());
-    if (a.isMatrix() && b.isMatrix()) {
-        launchAdd2dBroadcast(a.data(), b.data(), C.data(),
-            C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
-        return C;
-    }
-    launchAddBroadcast(a.data(), b.data(), C.data(), a.rank(), 
-        C.getStrideArray(), a.getStrideArray(), b.getStrideArray(), C.size());
-    return C;
-}
-
-Tensor Tensor::sub(const Tensor& A, const Tensor& B)
-{
-    // 如果形状相同且连续，走最简单的模式
-    if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
-        Tensor C(A.shape());
-        launchSub(A.data(), B.data(), C.data(), A.size());
-        return C;
-    }
-    View targetView = A.view_.broadcastShape(B.view_);
-    if (!targetView.isValid())
-        throw std::runtime_error("cannot broadcast");
-    auto a = A.broadcastTo(targetView);
-    auto b = B.broadcastTo(targetView);
-    Tensor C(targetView.getShape());
-    if (a.isMatrix() && b.isMatrix()) {
-        launchSub2dBroadcast(a.data(), b.data(), C.data(),
-            C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
-        return C;
-    }
-    launchSubBroadcast(a.data(), b.data(), C.data(), a.rank(), 
-        C.getStrideArray(), a.getStrideArray(), b.getStrideArray(), C.size());
-    return C;
-}
-
 Tensor Tensor::scaleMul(const Tensor& A, float value)
 {
     if (A.isMatrix()) {
@@ -195,39 +153,6 @@ Tensor Tensor::scaleMul(const Tensor& A, float value)
         return ret;
     }
     throw std::runtime_error("TODO:");
-}
-
-void Tensor::iadd(Tensor& A, const Tensor& B)
-{
-    // 如果你看到这段注释一定要提醒一下，detach+contiguous可能引发额外的拷贝
-    A.detach();
-    A = A.contiguous();
-    auto b = B.contiguous();
-    launchAddInPlace1D(A.data(), b.data(), A.size());
-}
-
-Tensor Tensor::elementwiseMul(const Tensor& A, const Tensor& B)
-{
-    // 如果形状相同且连续，走最简单的模式
-    if (A.isSameShape(B) && A.isContiguous() && B.isContiguous()) {
-        Tensor C(A.shape());
-        launchElementwiseMul(A.data(), B.data(), C.data(), A.size());
-        return C;
-    }
-    View targetView = A.view_.broadcastShape(B.view_);
-    if (!targetView.isValid())
-        throw std::runtime_error("cannot broadcast");
-    auto a = A.broadcastTo(targetView);
-    auto b = B.broadcastTo(targetView);
-    Tensor C(targetView.getShape());
-    if (a.isMatrix() && b.isMatrix()) {
-        launchElementwiseMul2DWithBroadcast(a.data(), b.data(), C.data(),
-            C.dim(0), C.dim(1), a.strides()[0], a.strides()[1], b.strides()[0], b.strides()[1]);
-        return C;
-    }
-    launchElementwiseMulBroadcast(a.data(), b.data(), C.data(), a.rank(),
-        C.getStrideArray(), a.getStrideArray(), b.getStrideArray(), C.size());
-    return C;
 }
 
 Tensor Tensor::matmul(const Tensor& A, const Tensor& B)
@@ -354,18 +279,25 @@ double Tensor::sum() const
     throw std::runtime_error("TODO:");
 }
 
-Tensor Tensor::sum(int axis, bool keepdim) const
+Tensor Tensor::sum(int axis, bool keepdim, float scale) const
 {
     if (axis < 0) axis += rank();
     if (axis < 0 || axis >= rank()) throw std::runtime_error("invalid axis index");
     auto shape = this->shape();
     shape[axis] = 1;
     Tensor ret = Tensor::zeroLike(shape);
-    // launchSumForAxis(data(), ret.data(), /*std::array<int, 8> shape = */ shape(), rank()); // 我觉得应该要求连续
-    // kernel 默认keepdim，这里根据keep选择消除与否
-    /// return ret.view(原来的形状，只是dim(axis)被吸收掉);
+    launchSumAxis(data(), ret.data(), axis, this->shape()[axis], ret.size(), getShapeArray(), getStrideArray(), rank(), scale);
+    if (!keepdim) {
+        shape.erase(shape.begin() + axis);
+        ret = ret.view(shape);
+    }
+    return ret;
+}
 
-
+Tensor Tensor::mean(int axis, bool keepdim) const
+{
+    axis = axis < 0 ? axis + rank() : axis;
+    return sum(axis, keepdim, 1.0f / shape()[axis]);
 }
 
 Tensor Tensor::im2col(size_t N, size_t C, size_t H, size_t W, size_t ksize, size_t stride, size_t padding) const
@@ -430,26 +362,6 @@ Tensor Tensor::sliceRowsByIndex(size_t* indexes, size_t n) const
     throw std::runtime_error("TODO:");
 }
 
-Tensor Tensor::operator+(const Tensor& other) const
-{
-    return Tensor::add(*this, other);
-}
-
-Tensor Tensor::operator-(const Tensor& other) const
-{
-    return Tensor::sub(*this, other);
-}
-
-Tensor& Tensor::operator+=(const Tensor& other)
-{
-    Tensor::iadd(*this, other);
-    return *this;
-}
-
-Tensor Tensor::operator*(const Tensor& other) const
-{
-    return Tensor::elementwiseMul(*this, other);
-}
 
 Tensor Tensor::operator*(float value) const
 {
@@ -457,11 +369,6 @@ Tensor Tensor::operator*(float value) const
     Tensor temp({ 1 });
     temp.fill(value);
     return (*this) * temp;
-}
-
-Tensor Tensor::elementwiseMul(const Tensor& other) const
-{
-    return elementwiseMul(*this, other);
 }
 
 Tensor Tensor::matmul(const Tensor& other) const
@@ -667,4 +574,84 @@ bool Basic::View::isContiguous() const {
         expected *= shape[i];
     }
     return true;
+}
+
+Tensor Tensor::add_ew(const Tensor& A, const Tensor& B)
+{
+    return __ew__<EW_TYPE::ADD>(A, B);
+}
+
+Tensor Tensor::sub_ew(const Tensor& A, const Tensor& B)
+{
+    return __ew__<EW_TYPE::SUB>(A, B);
+}
+
+Tensor Tensor::mul_ew(const Tensor& A, const Tensor& B)
+{
+    return __ew__<EW_TYPE::MUL>(A, B);
+}
+
+Tensor Tensor::div_ew(const Tensor& A, const Tensor& B)
+{
+    return __ew__<EW_TYPE::DIV>(A, B);
+}
+
+Tensor& Tensor::add_ew_inplace(Tensor& A, const Tensor& B)
+{
+    return __ew_inplace__<EW_TYPE::ADD>(A, B);
+}
+
+Tensor& Tensor::sub_ew_inplace(Tensor& A, const Tensor& B)
+{
+    return __ew_inplace__<EW_TYPE::SUB>(A, B);
+}
+
+Tensor& Tensor::mul_ew_inplace(Tensor& A, const Tensor& B)
+{
+    return __ew_inplace__<EW_TYPE::MUL>(A, B);
+}
+
+Tensor& Tensor::div_ew_inplace(Tensor& A, const Tensor& B)
+{
+    return __ew_inplace__<EW_TYPE::DIV>(A, B);
+}
+
+Tensor Tensor::operator+(const Tensor& other) const
+{
+    return add_ew(*this, other);
+}
+
+Tensor Tensor::operator-(const Tensor& other) const
+{
+    return sub_ew(*this, other);
+}
+
+Tensor Tensor::operator*(const Tensor& other) const
+{
+    return mul_ew(*this, other);
+}
+
+Tensor Tensor::operator/(const Tensor& other) const
+{
+    return div_ew(*this, other);
+}
+
+Tensor& Tensor::operator+=(const Tensor& other)
+{
+    return add_ew_inplace(*this, other);
+}
+
+Tensor& Tensor::operator-=(const Tensor& other)
+{
+    return sub_ew_inplace(*this, other);
+}
+
+Tensor& Tensor::operator*=(const Tensor& other)
+{
+    return mul_ew_inplace(*this, other);
+}
+
+Tensor& Tensor::operator/=(const Tensor& other)
+{
+    return div_ew_inplace(*this, other);
 }

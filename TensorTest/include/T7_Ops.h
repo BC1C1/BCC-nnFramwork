@@ -154,7 +154,7 @@ inline void t7_5()
     const std::vector<float> ha = download(a);
     const std::vector<float> hb = download(b);
 
-    Tensor c = Tensor::sub(a, b);
+    Tensor c = a - b;
     if (!runAndCheck("sub")) { T_CHECK(false, "kernel 失败"); return; }
 
     std::vector<float> want(6);
@@ -195,7 +195,7 @@ inline void t7_7()
     const std::vector<float> ha = download(a);
     const std::vector<float> hb = download(b);
 
-    Tensor c = Tensor::elementwiseMul(a, b);
+    Tensor c = a * b;
     if (!runAndCheck("elementwiseMul")) { T_CHECK(false, "kernel 失败"); return; }
 
     std::vector<float> want(6);
@@ -223,7 +223,7 @@ inline void t7_8()
     const std::vector<float> hb = download(b);
     const std::vector<float> hc = download(c);
 
-    Tensor d = Tensor::elementwiseMul(Tensor::sub(a, b), c);
+    Tensor d = (a - b) * c;
     if (!runAndCheck("组合")) { T_CHECK(false, "kernel 失败"); return; }
 
     std::vector<float> want(6);
@@ -271,7 +271,7 @@ inline void t7_9()
     bool threw = false;
     std::vector<float> got;
     try {
-        Tensor c = Tensor::add(a.transpose(), b);
+        Tensor c = a.transpose() + b;
         got = download(c);
     }
     catch (const std::exception&) {

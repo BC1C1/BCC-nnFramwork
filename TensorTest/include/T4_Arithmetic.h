@@ -130,7 +130,7 @@ inline void checkAdd(const char* what, const Tensor& A, const Tensor& B,
     T_CHECK(!wantShape.empty(), "%s: 参照侧都判定形状不兼容，用例本身写错了", what);
     if (wantShape.empty()) return;
 
-    Tensor C = Tensor::add(A, B);
+    Tensor C = A + B;
     if (!runAndCheck("add")) { T_CHECK(false, "%s: kernel 失败", what); return; }
 
     printf("     %s: %s\n", what, describe(C).c_str());
@@ -261,10 +261,10 @@ inline void t4_9()
     Tensor a = makeShaped({ 4, 5 }, 77);
     Tensor b = makeShaped({ 4, 5 }, 78);
 
-    Tensor c1 = Tensor::add(a, b);                      // 路径 1
+    Tensor c1 = a + b;                      // 路径 1
     if (!runAndCheck("add 路径1")) { T_CHECK(false, "T4.9: 路径 1 失败"); return; }
 
-    Tensor c2 = Tensor::add(a.transpose(), b.transpose());   // 路径 2，{5,4}
+    Tensor c2 = a.transpose() + b.transpose();   // 路径 2，{5,4}
     if (!runAndCheck("add 路径2")) { T_CHECK(false, "T4.9: 路径 2 失败"); return; }
 
     T_CHECK(c2.rank() == 2 && c2.dim(0) == 5 && c2.dim(1) == 4,
@@ -290,7 +290,7 @@ inline void t4_10()
 
     bool thrown = false;
     try {
-        Tensor c = Tensor::add(a, b);
+        Tensor c = a + b;
         printf("     ⚠ 没有抛异常，返回的是 %s\n", describe(c).c_str());
     }
     catch (const std::exception& e) {
@@ -314,7 +314,7 @@ inline void t4_11()
     const std::vector<float> ha = download(a);
     const std::vector<float> hb = download(b);
 
-    Tensor::iadd(a, b);
+    a += b;
     if (!runAndCheck("iadd")) { T_CHECK(false, "T4.11: kernel 失败"); return; }
 
     std::vector<float> want(ha.size());
@@ -376,6 +376,43 @@ inline void t4_13()
     expectVec(download(c), want, kFloatTol, "iadd 广播");
 }
 
+// ---------------------------------------------------------------------------
+// T4.14 非连续 + 原地广播：转置视图上 += 一个行向量
+//
+// 原地 kernel 的写位置如果按"输出连续"算（i*N+j），遇到非连续左值就会写到
+// 别处去：不崩、数是有限的、只是改错了元素。而读的一侧是按 stride 走的，
+// 所以"读对、写错"，结果看起来像"只有一部分元素没加上"。
+//
+// 这个组合不是造出来的：Conv2D 的 dX 要 col2im 回一个可能非连续的张量再累加，
+// ResNet 的 shortcut 也可能拿到转置视图。
+// ---------------------------------------------------------------------------
+inline void t4_14()
+{
+    printf("-- T4.14 非连续原地广播：{5,4}（转置视图）+= {1,4}\n");
+    Tensor a = makeShaped({ 4, 5 }, 141);
+    const std::vector<float> ha = download(a);          // 行主序 {4,5}
+
+    Tensor at = a.transpose();                          // 逻辑 {5,4}，非连续
+    // 关键：把 a 放掉，让 at 独占 storage。
+    // 否则 detach() 会因为 ref_cnt > 1 而 clone 一份连续拷贝，
+    // 非连续的写错位置这件事就被完美掩盖了。
+    a = Tensor();
+
+    Tensor b = makeShaped({ 1, 4 }, 142);
+    const std::vector<float> hb = download(b);
+
+    // 期望：at[i][j] = a[j][i]（转置），再加 b[0][j]
+    std::vector<float> want((size_t)5 * 4);
+    for (int i = 0; i < 5; ++i)
+        for (int j = 0; j < 4; ++j)
+            want[(size_t)i * 4 + j] = ha[(size_t)j * 5 + i] + hb[(size_t)j];
+
+    at += b;
+    if (!runAndCheck("非连续 iadd 广播")) { T_CHECK(false, "T4.14: kernel 失败"); return; }
+
+    expectVec(download(at), want, kFloatTol, "非连续 iadd 广播");
+}
+
 inline void runT4()
 {
     t4_1();
@@ -391,6 +428,7 @@ inline void runT4()
     t4_11();
     t4_12();
     t4_13();
+    t4_14();
 }
 
 } // namespace tt

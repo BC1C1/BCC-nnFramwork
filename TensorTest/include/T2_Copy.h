@@ -83,7 +83,7 @@ inline void t2_2()
     std::vector<float> want(orig.size());
     for (size_t i = 0; i < orig.size(); ++i) want[i] = orig[i] + hc[i];
 
-    Tensor::iadd(a, c);
+    a += c;
     if (!runAndCheck("iadd")) { T_CHECK(false, "kernel 失败"); return; }
 
     const std::vector<float> ga = download(a);

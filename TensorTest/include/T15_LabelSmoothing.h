@@ -56,7 +56,7 @@ inline double gpuCE(const Tensor& logits, const Tensor& onehot, float eps, int M
 
     Tensor softmaxCache(M, N), logsoftmaxCache(M, N);
     launchLogSoftmax(z.data(), softmaxCache.data(), logsoftmaxCache.data(), M, N);
-    launchElementwiseMulInPlace(logsoftmaxCache.data(), q.data(), logsoftmaxCache.size());
+    logsoftmaxCache *= q;
     const double sum = launchSumKernel(logsoftmaxCache.data(), logsoftmaxCache.size());
     return -sum / double(M);
 }

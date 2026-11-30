@@ -12,6 +12,8 @@
 constexpr int MAX_RANK = 8;
 constexpr float neg_inf = -cuda::std::numeric_limits<float>::infinity();
 
+using Array = std::array<size_t, MAX_RANK>;
+
 inline cudaStream_t& getStream() {
     static cudaStream_t stream = []() {
         cudaStream_t g_stream;
