@@ -90,3 +90,8 @@ AttentionGNode::AttentionGNode(size_t H)
 	: GNode(GNodeType::Attention), H(H)
 {
 }
+
+ParamOperatorNode::ParamOperatorNode(const std::vector<size_t>& shape)
+	: GNode(GNodeType::Param), shape(shape)
+{
+}

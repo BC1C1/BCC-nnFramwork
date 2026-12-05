@@ -9,6 +9,7 @@
 #include <array>    
 #include <cuda/std/limits>
 
+constexpr float PI = 3.14159265358979323846;
 constexpr int MAX_RANK = 8;
 constexpr float neg_inf = -cuda::std::numeric_limits<float>::infinity();
 

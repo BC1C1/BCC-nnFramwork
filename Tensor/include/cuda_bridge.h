@@ -50,33 +50,47 @@ extern "C" {
 	void launchDivmDInplace(float* a, const float* b, size_t rank,
 		Array as, Array bs, size_t total);
 
+	void launchRelu1D(float* a, float* b, size_t n);
+	void launchRelu1DInplace(float* a, size_t n);
+	void launchReluBackward1D(float* x, const float* dy, float* out, size_t n);
+	void launchReluBackward1DInplace(float* x, const float* dy, size_t n);
+
+	void launchRelumD(float* a, float* c, size_t rank,
+		Array as, Array cs, size_t total);
+	void launchRelumDInplace(float* a, size_t rank,
+		Array as, size_t total);
+	void launchReluBackwardmD(float* x, const float* dy, float* out, size_t rank,
+		Array xs, Array dys, Array outs, size_t total);
+	void launchReluBackwardmDInplace(float* x, const float* dy, size_t rank,
+		Array xs, Array dys, size_t total);
+
+	void launchSqrt1D(float* in, float* out, size_t n);
+	void launchSqrt1DInplace(float* x, size_t n);
+	void launchGelu1D(float* in, float* out, size_t n);
+	void launchGelu1DInplace(float* x, size_t n);
+	void launchGeluBackward1D(float* a, float* grad, float* out, size_t n);
+	void launchGeluBackward1DInpalce(float* a, float* grad, size_t n);
+}
+
+extern "C" {
+	void launchSumRows(float* ga, float* gb, size_t M, size_t N, float scale);
+	void launchSumRowsWrap(float* ga, float* gb, size_t M, size_t N, float scale);
+	void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K);
+	double launchSumKernel(float* g, size_t n);
+	void launchSumAxis(const float* ga, float* gb, int axis, int L, int64_t out_nel,
+		std::array<size_t, MAX_RANK> S, std::array<size_t, MAX_RANK> T, int rank, float scale = 1.0f);
+	void launchSumOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K);
+	void launchsumPowOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K);
+	void launchSumElementwiseMulOneDim(float* ga, float* gb, float* out, size_t M, size_t C,
+		float scale, size_t K);
 }
 
 extern "C" {
 	void launchGather(const float* src, float* dst, size_t offset, int rank,
 		std::array<size_t, MAX_RANK> shape, std::array<size_t, MAX_RANK> stride, size_t numel);
 	void launchFillInplace(float* g, size_t n, float value);
-	//void launchAdd(float* ga, float* gb, float* gc, size_t n);
-	//void launchAddInPlace(float* ga, float* gb, size_t M, size_t N);
-	//void launchAddInPlace1D(float* ga, float* gb, size_t n);
-	//void launchAdd2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
-	//	int as0, int as1, int bs0, int bs1);
-	//void launchSub2dBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
-	//	int as0, int as1, int bs0, int bs1);
-	//void launchAddBroadcast(float* ga, float* gb, float* gc,
-	//	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
-	//void launchSubBroadcast(float* ga, float* gb, float* gc,
-	//	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
-	//void launchSub(float* ga, float* gb, float* gc, size_t n);
-	//void launchSubInPlace(float* ga, float* gb, size_t n);
 	void launchScaleMul(float* ga, float* gb, size_t n, float value);
 	void launchScaleMulInPlace(float* g, size_t n, float value);
-	//void launchElementwiseMul(float* ga, float* gb, float* gc, size_t n);
-	//void launchElementwiseMul2DWithBroadcast(float* ga, float* gb, float* gc, size_t M, size_t N,
-	//	int as0, int as1, int bs0, int bs1);
-	//void launchElementwiseMulInPlace(float* ga, float* gb, size_t n);
-	//void launchElementwiseMulBroadcast(float* ga, float* gb, float* gc,
-	//	int rank, std::array<size_t, MAX_RANK> cs, std::array<size_t, MAX_RANK> as, std::array<size_t, MAX_RANK> bs, size_t total);
 	void launchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N, size_t K,
 		size_t BM, size_t BN, size_t BK);
 	void launchBatchMatmulNN(const float* ga, const float* gb, float* gc, size_t M, size_t N,
@@ -93,12 +107,6 @@ extern "C" {
 		size_t M, size_t N, size_t K, size_t splits, size_t times);
 	void launchMatmulTNBetter(float* ga, float* gb, float* gc,
 		size_t M, size_t N, size_t K, size_t BM, size_t BN, size_t BK);
-	void launchSumRows(float* ga, float* gb, size_t M, size_t N, float scale);
-	void launchSumRowsWrap(float* ga, float* gb, size_t M, size_t N, float scale);
-	void launchSumCols(float* ga, float* gb, size_t M, size_t N, size_t K);
-	double launchSumKernel(float* g, size_t n);
-	void launchSumAxis(const float* ga, float* gb, int axis, int L, int64_t out_nel,
-		std::array<size_t, MAX_RANK> S, std::array<size_t, MAX_RANK> T, int rank, float scale = 1.0f);
 	void launchIm2col(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,
 		size_t ksize, size_t stride, size_t padding);
 	void launchCol2im(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,
@@ -114,10 +122,6 @@ extern "C" {
 		size_t N, size_t C, size_t H, size_t W, bool* isFlip);
 	void launchCutoutKernel(float* img, size_t N, size_t C, size_t H, size_t W,
 		const float* fnd, int L);
-	void launchSumOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K);
-	void launchsumPowOneDim(float* ga, float* gb, size_t M, size_t C, float scale, size_t K);
-	void launchSumElementwiseMulOneDim(float* ga, float* gb, float* out, size_t M, size_t C,
-		float scale, size_t K);
 	void launchBNBackward(const float* grad, const float* gamma, const float* xhat,
 		const float* var, const float* xhat_mean, const float* xhat_2_mean, float* dx,
 		float eps, size_t M, size_t C, size_t K);
@@ -132,10 +136,6 @@ extern "C" {
 	// kernel for layers
 	void launchLinearForward(float* x, float* W, float* b, float* result,
 		size_t in_dim, size_t out_dim, size_t N);
-	void launchReLUForward(float* x, float* out, size_t N, size_t D);
-	void launchReLU1DForward(float* ga, float* gb, size_t n);
-	void launchReLUBackward(float* grad, float* cache, float* out, size_t N, size_t D);
-	void launchReLUBackward1D(float* grad, float* cache, float* out, size_t n);
 	void launchConv2DGemmKernel(float* A, float* kernel, float* bias, float* out,
 		size_t N, size_t OH, size_t OW, size_t I, size_t O, size_t K);
 	void launchConv2DBackwardReshape(float* grad, float* dP,

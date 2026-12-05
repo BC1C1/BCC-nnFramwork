@@ -5,6 +5,7 @@ include/cuda_bridge.h
 src/Tensor.cpp
 src/Tensor.cu
 src/cuda/elementwise.cu
+src/cuda/reduce.cu
 )
 
 # PUBLIC 对外暴露 include 目录

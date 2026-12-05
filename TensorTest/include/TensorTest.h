@@ -43,6 +43,8 @@
 #include "T16_AvgPool.h"
 #include "T17_Attention.h"
 #include "T18_Attention_MultiHead.h"
+#include "T19_LayerNorm.h"
+#include "T20_ReduceTo.h"
 
 namespace tt {
 
@@ -83,6 +85,8 @@ inline void runAll()
     runT16();
     runT17();
     runT18();
+    runT19();
+    runT20();
 }
 
 } // namespace tt

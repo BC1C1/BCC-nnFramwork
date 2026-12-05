@@ -17,7 +17,7 @@ using namespace dsl;
 
 // ---------------- dataset switch ----------------
 // CIFAR-100 shares the CIFAR-10 binary layout; only the class count changes.
-constexpr bool kUseCifar100 = true;
+constexpr bool kUseCifar100 = false;
 constexpr size_t kNumClasses = kUseCifar100 ? 100 : 10;
 static const char* kDatasetDir = kUseCifar100
     ? "CIFAR-10-100/cifar-100-binary"
@@ -200,8 +200,8 @@ public:
                 train_loss = 0,
                 optimizer.attr("learning_rate") = min_lr + (max_lr - min_lr) * 0.5 * (cos.call(pi * i / epochs) + 1),
                 lr = optimizer.attr("learning_rate"),
-                //print.call("\nepoch: ", i, "\n"),
-                //print.call("now lr: ", lr, "\n"),
+                print.call("\nepoch: ", i, "\n"),
+                print.call("now lr: ", lr, "\n"),
 
                 builder.setTrain(true),
                 builder.nextTrainBatch(),
@@ -217,7 +217,7 @@ public:
                     builder.nextTrainBatch()
                 ),
 
-                //print.call("train loss is: ", train_loss / batch_cnt, "\n"),
+                print.call("train loss is: ", train_loss / batch_cnt, "\n"),
                 builder.resetTrainBatch(),
 
                 valid_total = 0,
@@ -233,8 +233,8 @@ public:
                     builder.nextValidBatch()
                 ),
                 cur_acc = valid_correct / valid_total,
-                //print.call("valid acc is: ", cur_acc, "\n"),
-                print.call(i, ",", lr, ",", train_loss / batch_cnt, ",", cur_acc, ","),
+                print.call("valid acc is: ", cur_acc, "\n"),
+                //print.call(i, ",", lr, ",", train_loss / batch_cnt, ",", cur_acc, ","),
                 i += 1
             ),
             // test 
@@ -252,8 +252,8 @@ public:
                 builder.nextTestBatch()
             ),
 
-            //print.call("\n\ntest acc is: ", correct_test / total_test),
-            print.call(",,,,", correct_test / total_test)
+            print.call("\n\ntest acc is: ", correct_test / total_test)
+            //print.call(",,,,", correct_test / total_test)
         ));
 
         auto observeX = [=](const RefTable& table) {

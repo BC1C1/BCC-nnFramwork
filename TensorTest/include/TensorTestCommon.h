@@ -135,6 +135,18 @@ constexpr double kExactTol = 1e-12;
 #define TT_ENABLE_MHA_TEST 1
 #endif
 
+// T19 LayerNorm：和 T13 / T17 一样直接测 Operator.h 里的算子（header-only），
+// 需要 MachineLearning/Operators 的 include 路径和 Qt5::Core，CMake 已经给了。
+#ifndef TT_ENABLE_LAYERNORM_TEST
+#define TT_ENABLE_LAYERNORM_TEST 1
+#endif
+
+// T20 reduceTo：只依赖 Tensor，不需要 Operator / Qt。它是广播的反向动作，
+// AddOp 和 MatmulOp 的反向都靠它。
+#ifndef TT_ENABLE_REDUCETO_TEST
+#define TT_ENABLE_REDUCETO_TEST 1
+#endif
+
 // T14 是吞吐基准而不是正确性测试。默认开；只想验对拍可以设环境变量
 // TT14_CORRECT_ONLY=1，跳过计时部分。
 #ifndef TT_ENABLE_MATMULBENCH_TEST

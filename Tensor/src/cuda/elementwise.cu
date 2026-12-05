@@ -1,6 +1,11 @@
 #include "cuda_utils.h"
 #include <stdexcept>
 
+template <typename F, typename G>
+struct ThenF {
+	__device__ __forceinline__ float operator()(float a, float b) const { return G{}(F{}(a, b)); }
+};
+
 struct AddF { __device__ __forceinline__ float operator()(float a, float b) const { return a + b; } };
 
 struct SubF { __device__ __forceinline__ float operator()(float a, float b) const { return a - b; } };
@@ -9,6 +14,53 @@ struct MulF { __device__ __forceinline__ float operator()(float a, float b) cons
 
 struct DivF { __device__ __forceinline__ float operator()(float a, float b) const { return a / b; } };
 
+struct ReluBackwardF {
+	__device__ __forceinline__ float operator()(float dy, float x) const {
+		return x > 0 ? dy : 0;
+	}
+};
+
+struct GeluBackwardF {
+	__device__ __forceinline__ float operator()(float a, float dy) const {
+		const float c1 = 0.7978845608f;
+		const float c2 = 0.044715f;
+		const float u = c1 * (a + c2 * a * a * a);
+		const float t = tanhf(u);
+		const float sech2 = 1.0f - t * t;
+		const float du_da = c1 * (1.0f + 3.0f * c2 * a * a);
+		const float grad = 0.5f * (1.0f + t) + 0.5f * a * sech2 * du_da;
+		return dy * grad;
+	}
+};
+
+struct SqrtF {
+	__device__ __forceinline__ float operator()(float a) const { return sqrt(a); }
+};
+
+struct ReluF { __device__ __forceinline__ float operator()(float a) const { return a > 0 ? a : 0; } };
+
+struct GeluF {
+	__device__ __forceinline__ float operator()(float a) const {
+		const float u = 0.7978845608f * (a + 0.044715f * a * a * a);  // √(2/π) ≈ 0.7978845608
+		return 0.5f * a * (1.0f + tanhf(u));
+	}
+};
+
+namespace {
+	template <typename F, typename = void>
+	struct is_unary_functor : std::false_type {};
+
+	template <typename F>
+	struct is_unary_functor<F, std::void_t<decltype(std::declval<F>()(std::declval<float>()))>> : std::true_type {};
+}
+
+template <typename F>
+constexpr bool is_unary_functor_v = is_unary_functor<F>::value;
+
+// 约定：
+//   inplace == false：a、b 只读，结果写 c；要求 a、b、c 互不别名，c 非空
+//   inplace == true ：a 原地读写，结果写回 a；b 只读，c 必须传 nullptr（占位，不使用）
+//   F 为一元 functor 时 b 必须传 nullptr（占位，不使用）
 template <typename F, bool inplace>
 __global__ void ew_1d(
 	float* a,
@@ -18,8 +70,14 @@ __global__ void ew_1d(
 ) {
 	size_t i = blockIdx.x * blockDim.x + threadIdx.x;
 	if (i >= n) return;
-	if constexpr (!inplace) c[i] = f(a[i], b[i]);
-	else a[i] = f(a[i], b[i]);
+	if constexpr (inplace) {
+		if constexpr (is_unary_functor_v<F>) a[i] = f(a[i]);
+		else                                 a[i] = f(a[i], b[i]);
+	}
+	else {
+		if constexpr (is_unary_functor_v<F>) c[i] = f(a[i]);
+		else                                 c[i] = f(a[i], b[i]);
+	}
 }
 
 template <typename F, bool inplace>
@@ -37,6 +95,10 @@ __global__ void ew_2d(
 	else a[i * as0 + j * as1] = f(a[i * as0 + j * as1], b[i * bs0 + j * bs1]);
 }
 
+// 约定：
+//   inplace == false：a、b 只读，结果写 c；要求 a、b、c 互不别名，c 非空
+//   inplace == true ：a 原地读写，结果写回 a；b 只读，c 必须传 nullptr（占位，不使用）
+//   F 为一元 functor 时 b 必须传 nullptr（占位，不使用）
 template <typename F, bool inplace>
 __global__ void ew_md(
 	float* a,
@@ -54,10 +116,16 @@ __global__ void ew_md(
 		size_t t = r / s;
 		r %= s;
 		aidx += t * as[k];
-		bidx += t * bs[k];
+		if constexpr (!is_unary_functor_v<F>) bidx += t * bs[k];
 	}
-	if constexpr (!inplace) c[i] = f(a[aidx], b[bidx]);
-	else a[i] = f(a[aidx], b[bidx]);
+	if constexpr (inplace) {
+		if constexpr (is_unary_functor_v<F>) a[aidx] = f(a[aidx]);
+		else                                 a[aidx] = f(a[aidx], b[bidx]);
+	}
+	else {
+		if constexpr (is_unary_functor_v<F>) c[i] = f(a[aidx]);
+		else                                 c[i] = f(a[aidx], b[bidx]);
+	}
 }
 
 template <typename F, bool inplace>
@@ -179,5 +247,55 @@ extern "C" {
 	void launchDivmDInplace(float* a, const float* b, size_t rank,
 		Array as, Array bs, size_t total) {
 		launch_ew_md<DivF, true>(a, b, nullptr, rank, as, bs, as, total, DivF{});
+	}
+
+	void launchRelu1D(float* a, float* b, size_t n) {
+		launch_ew_1d<ReluF, false>(a, nullptr, b, n, ReluF{});
+	}
+	void launchRelu1DInplace(float* a, size_t n) {
+		launch_ew_1d<ReluF, true>(a, nullptr, nullptr, n, ReluF{});
+	}
+	void launchReluBackward1D(float* dy, const float* x, float* out, size_t n) {
+		launch_ew_1d<ReluBackwardF, false>(dy, x, out, n, ReluBackwardF{});
+	}
+	void launchReluBackward1DInplace(float* dy, const float* x, size_t n) {
+		launch_ew_1d<ReluBackwardF, true>(dy, x, nullptr, n, ReluBackwardF{});
+	}
+
+	void launchRelumD(float* a, float* c, size_t rank,
+		Array as, Array cs, size_t total) {
+		launch_ew_md<ReluF, false>(a, nullptr, c, rank, as, as, cs, total, ReluF{});
+	}
+	void launchRelumDInplace(float* a, size_t rank,
+		Array as, size_t total) {
+		launch_ew_md<ReluF, true>(a, nullptr, nullptr, rank, as, as, as, total, ReluF{});
+	}
+	void launchReluBackwardmD(float* dy, const float* x, float* out, size_t rank,
+		Array xs, Array dys, Array outs, size_t total) {
+		launch_ew_md<ReluBackwardF, false>(dy, x, out, rank, xs, dys, outs, total, ReluBackwardF{});
+	}
+	void launchReluBackwardmDInplace(float* dy, const float* x, size_t rank,
+		Array xs, Array dys, size_t total) {
+		launch_ew_md<ReluBackwardF, true>(dy, x, nullptr, rank, xs, dys, xs, total, ReluBackwardF{});
+	}
+
+	void launchSqrt1D(float* in, float* out, size_t n) {
+		launch_ew_1d<SqrtF, false>(in, nullptr, out, n, SqrtF{});
+	}
+	void launchSqrt1DInplace(float* x, size_t n) {
+		launch_ew_1d<SqrtF, true>(x, nullptr, nullptr, n, SqrtF{});
+	}
+	void launchGelu1D(float* in, float* out, size_t n) {
+		launch_ew_1d<GeluF, false>(in, nullptr, out, n, GeluF{});
+	}
+	void launchGelu1DInplace(float* x, size_t n) {
+		launch_ew_1d<GeluF, true>(x, nullptr, nullptr, n, GeluF{});
+	}
+
+	void launchGeluBackward1D(float* a, float* grad, float* out, size_t n) {
+		launch_ew_1d<GeluBackwardF, false>(a, grad, out, n, GeluBackwardF{});
+	}
+	void launchGeluBackward1DInpalce(float* a, float* grad, size_t n) {
+		launch_ew_1d<GeluBackwardF, true>(a, grad, nullptr, n, GeluBackwardF{});
 	}
 }

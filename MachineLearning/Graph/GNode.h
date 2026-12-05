@@ -11,7 +11,7 @@
 enum class GNodeType {
 	Variable, 
 	LinearOp, Conv2DOp, ReLUOp, MaxPool2DOp, AvgPool2DOp, FlattenOp, AddOp, BatchNorm, Embedding,
-	Attention
+	Attention, Param
 };
 
 enum class FusionRole { 
@@ -58,6 +58,16 @@ private:
 	static int nameCnt;
 };
 
+class ParamOperatorNode : public GNode
+{
+public:
+	ParamOperatorNode(const std::vector<size_t>& shape);
+	virtual void setName(const QString& name) { this->name = name; }
+	virtual QString getName() const override { return name; }
+	QString name;
+private:
+	std::vector<size_t> shape;
+};
 
 class LinearOperatorNode : public GNode
 {

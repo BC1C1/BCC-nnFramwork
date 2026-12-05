@@ -80,35 +80,13 @@ private:
 		B = matrixes[1];
 		return { A.matmul(B) };
 	}
-	//virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
-	//	assert(matrixes.size() == getOutputCount());
-	//	auto& dC = matrixes[0];
-	//	auto [AView, BView, CView] = Basic::View::broadcastMatmulShape(A.getView(), B.getView());
-	//	auto dA = dC.matmul(B.transpose());
-	//	auto dB = A.transpose().matmul(dC);
-	//	{
-	//		size_t m = dA.dim(dA.rank() - 2), n = dA.dim(dA.rank() - 1);
-	//		size_t dABatch = dA.size() / (m * n);
-	//		size_t targetBatch = 1;
-	//		for (int i = 0; i < A.rank() - 2; ++i) targetBatch *= A.dim(i);
-
-	//		if (dABatch != targetBatch) {
-	//			dA = dA.view({ (int)dABatch, (int)(m * n) }).sumCols().view(A.shape());
-	//		}
-	//	}
-	//	{
-	//		size_t m = dB.dim(dB.rank() - 2), n = dB.dim(dB.rank() - 1);
-	//		size_t dBBatch = dB.size() / (m * n);
-	//		size_t targetBatch = 1;
-	//		for (int i = 0; i < B.rank() - 2; ++i) targetBatch *= B.dim(i);
-
-	//		if (dBBatch != targetBatch) {
-	//			dB = dB.view({ (int)dBBatch, (int)(m * n) }).sumCols().view(B.shape());
-	//		}
-	//	}
-	//	return { dA, dB };
-	//	// 其实是在广播不同的dim做一次归约而不是现在这样，现在这种遇到有些情况会出问题，不过要写好的话sumCol又得折腾
-	//}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto& dC = matrixes[0];
+		auto dA = dC.matmul(B.transpose());
+		auto dB = A.transpose().matmul(dC);
+		return { dA.reduceTo(A.getView()), dB.reduceTo(B.getView()) };
+	}
 private:
 	Tensor A, B;
 };
@@ -126,13 +104,17 @@ private:
 		assert(matrixes.size() == 2);
 		const Tensor& x1 = matrixes[0];
 		const Tensor& x2 = matrixes[1];
+		x1View = x1.getView();
+		x2View = x2.getView();
 		return { x1 + x2 };
 	}
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
 		const Tensor& grad = matrixes[0];
-		return { grad, grad };
+		return { grad.reduceTo(x1View), grad.reduceTo(x2View) };
 	}
+private:
+	Basic::View x1View, x2View;
 };
 
 class Conv2DOp : public Operator
@@ -402,7 +384,7 @@ private:
 	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
 		const Tensor& x = matrixes[0];
-		forwardCache = Tensor::relu(x);
+		forwardCache = Tensor::gelu(x);
 		return { forwardCache };
 	}
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
@@ -412,6 +394,28 @@ private:
 	}
 private:
 	Tensor forwardCache;
+};
+
+class GeLUOp : public Operator
+{
+public:
+	GeLUOp() {}
+	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		x = matrixes[0];
+		return { Tensor::gelu(x) };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto& dy = matrixes[0];
+		return { Tensor::gelu_b(x, dy) };
+	}
+private:
+	Tensor x;
 };
 
 class MaxPool2DOp : public Operator
@@ -847,15 +851,48 @@ private:
 	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == getInputCount());
 		auto& x = matrixes[0];
+		reshape(x);
 		auto D = x.dim(-1);
-		miu = x.mean(-1, true);			// (... 1)
+		auto miu = x.mean(-1, true);			// (... 1)
 		auto t = x - miu;					// (... D)
-		var = (t * t).mean(-1, true);	// (... 1)
-		
+		auto var = (t * t).mean(-1, true);	// (... 1)
+		sd = (var + eps).sqrt();	// sqrt elementwise and inplace, here is the result of add
+		xhat = t / sd;
+		return { xhat * gamma + beta };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto& dy = matrixes[0];
+		auto D = xhat.dim(-1);
+		auto else_ = xhat.size() / D;
+		std::vector<size_t> temp = { else_, D };
+		dw = (dy * xhat).view(temp).sum(0);
+		db = dy.view(temp).sum(0);
+		auto dxhat = dy * gamma;
+		auto sum_dxhat = dxhat.sum(/*dim = */ -1, /*keepdim = */true);
+		auto sum_dxhat_xhat = (dxhat * xhat).sum(/*dim = */ -1, /*keepdim = */true);
+		auto dx = (D * dxhat - sum_dxhat - xhat * sum_dxhat_xhat) / (D * sd);
+		return { dx };
 	}
 private:
-	float eps;
+	void reshape(const Tensor& x) {
+		auto D = x.dim(-1);
+		if (gamma.size() != D) { 
+			std::vector<size_t> shape = { static_cast<size_t>(D) };
+			gamma = Tensor(shape);
+			gamma.fill(1);
+			beta = Tensor::zeroLike(shape);
+			dw = Tensor::zeroLike(gamma);
+			db = Tensor::zeroLike(beta);
+			mw = Tensor::zeroLike(gamma);
+			mb = Tensor::zeroLike(beta);
+			vw = Tensor::zeroLike(gamma);
+			vb = Tensor::zeroLike(beta);
+		}
+	}
+private:
+	float eps = 1e-5;
 	Tensor gamma, beta;
 	Tensor dw, db, mw, mb, vw, vb;
-	Tensor miu, var, xhat, sd;
+	Tensor xhat, sd;
 };

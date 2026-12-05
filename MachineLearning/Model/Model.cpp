@@ -65,6 +65,8 @@ void Model::setValidRadio(double ratio) {
 }
 
 void Model::addLinear(const QString& name, size_t I, size_t O) {
+	//auto W = makeShared<ParamOperatorNode>(std::vector<size_t>{ I, O });
+	//auto b = makeShared<ParamOperatorNode>(std::vector<size_t>{ O });
 	auto obj = makeShared<LinearOperatorNode>(I, O);
 	registerLayer(obj, name);
 }

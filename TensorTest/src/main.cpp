@@ -192,6 +192,8 @@ int main(int argc, char** argv)
     runGroup("T16 平均池化原型（数值 / 反向 / 吞吐）", &tt::runT16);
     runGroup("T17 单头 Attention（forward / 反向中心差分 / batch）", &tt::runT17);
     runGroup("T18 多头 Attention（语义对拍 / 头隔离）", &tt::runT18);
+    runGroup("T19 LayerNorm（前向对拍 / 平移不变 / 中心差分 / 退化输入）", &tt::runT19);
+    runGroup("T20 reduceTo（广播反向：维度对齐 / 非法目标 / 非连续）", &tt::runT20);
 
     printf("\n########## 全部测试结束：失败 %d 条 ##########\n", tt::fails());
     return tt::fails();

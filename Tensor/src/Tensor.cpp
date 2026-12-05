@@ -75,6 +75,26 @@ Tensor Tensor::transpose() const
     return ret;
 }
 
+Tensor Tensor::reduceTo(const View& targetView) const
+{
+    if (!targetView.isValid() || rank() < targetView.getRank() || targetView.getRank() == 0)
+        throw std::runtime_error("cannot reduce to target view");
+    if (targetView.isSameShape(view_)) return *this;
+
+    Tensor ret(*this);
+    const int r = targetView.getRank();
+
+    while (ret.rank() > r) ret = ret.sum(0, false);
+
+    for (int i = r - 1; i >= 0; --i) {
+        if (ret.dim(i) == targetView.getDim(i)) continue;
+        if (targetView.getDim(i) != 1)
+            throw std::runtime_error("cannot reduce to target view");
+        ret = ret.sum(i, true);
+    }
+    return ret;
+}
+
 int Tensor::rows() const {
     if (!isMatrix())
         throw std::runtime_error("only Matrix has attribute: row");
@@ -230,23 +250,6 @@ Tensor Tensor::matmul(const Tensor& A, const Tensor& B)
     return C;
 }
 
-Tensor Tensor::relu(const Tensor& input) {
-    auto in = input.contiguous();
-    Tensor ret(in.shape());
-    launchReLU1DForward(in.data(), ret.data(), input.size());
-    return ret;
-}
-
-Tensor Tensor::relu_b(const Tensor& grad, const Tensor& cache)
-{
-    auto g = grad.contiguous();
-    auto c = cache.contiguous();
-    assert(g.isSameShape(c));
-    Tensor ret(g.shape());
-    launchReLUBackward1D(g.data(), c.data(), ret.data(), grad.size());
-    return ret;
-}
-
 Tensor Tensor::sumRows(float scale) const
 {
     if (isMatrix()) {
@@ -389,6 +392,7 @@ Basic::View::View(size_t offset, const Array& shape, const Array& stride)
 }
 
 size_t Basic::View::getSize() const {
+    if (shape.size() == 0) return 0;
     size_t r = 1;
     for (int i = 0; i < shape.size(); ++i) r *= shape[i];
     return r;
@@ -578,47 +582,109 @@ bool Basic::View::isContiguous() const {
 
 Tensor Tensor::add_ew(const Tensor& A, const Tensor& B)
 {
-    return __ew__<EW_TYPE::ADD>(A, B);
+    return __ew_2in__<EW_2IN_TYPE::ADD>(A, B);
 }
 
 Tensor Tensor::sub_ew(const Tensor& A, const Tensor& B)
 {
-    return __ew__<EW_TYPE::SUB>(A, B);
+    return __ew_2in__<EW_2IN_TYPE::SUB>(A, B);
 }
 
 Tensor Tensor::mul_ew(const Tensor& A, const Tensor& B)
 {
-    return __ew__<EW_TYPE::MUL>(A, B);
+    return __ew_2in__<EW_2IN_TYPE::MUL>(A, B);
 }
 
 Tensor Tensor::div_ew(const Tensor& A, const Tensor& B)
 {
-    return __ew__<EW_TYPE::DIV>(A, B);
+    return __ew_2in__<EW_2IN_TYPE::DIV>(A, B);
+}
+
+Tensor Tensor::relu(const Tensor& A)
+{
+    return __ew_1in__<EW_1IN_TYPE::RELU>(A);
+}
+
+Tensor Tensor::relu_b(const Tensor& dy, const Tensor& x)
+{
+    return __ew_2in__<EW_2IN_TYPE::RELUB>(dy, x);
+}
+
+Tensor Tensor::gelu(const Tensor& A)
+{
+    return __ew_1in__<EW_1IN_TYPE::GELU>(A);
+}
+
+Tensor Tensor::gelu_b(const Tensor& x, const Tensor& dy)
+{
+    return __ew_2in__<EW_2IN_TYPE::GELUB>(x, dy);
+}
+
+Tensor Tensor::sqrt(const Tensor& A)
+{
+    return __ew_1in__<EW_1IN_TYPE::SQRT>(A);
 }
 
 Tensor& Tensor::add_ew_inplace(Tensor& A, const Tensor& B)
 {
-    return __ew_inplace__<EW_TYPE::ADD>(A, B);
+    return __ew_2in_inplace__<EW_2IN_TYPE::ADD>(A, B);
 }
 
 Tensor& Tensor::sub_ew_inplace(Tensor& A, const Tensor& B)
 {
-    return __ew_inplace__<EW_TYPE::SUB>(A, B);
+    return __ew_2in_inplace__<EW_2IN_TYPE::SUB>(A, B);
 }
 
 Tensor& Tensor::mul_ew_inplace(Tensor& A, const Tensor& B)
 {
-    return __ew_inplace__<EW_TYPE::MUL>(A, B);
+    return __ew_2in_inplace__<EW_2IN_TYPE::MUL>(A, B);
 }
 
 Tensor& Tensor::div_ew_inplace(Tensor& A, const Tensor& B)
 {
-    return __ew_inplace__<EW_TYPE::DIV>(A, B);
+    return __ew_2in_inplace__<EW_2IN_TYPE::DIV>(A, B);
+}
+
+Tensor& Tensor::relu_ew_inplace(Tensor& A)
+{
+    return __ew_1in_inplace__<EW_1IN_TYPE::RELU>(A);
+}
+
+Tensor& Tensor::gelu_ew_inplace(Tensor& A)
+{
+    return __ew_1in_inplace__<EW_1IN_TYPE::GELU>(A);
+}
+
+Tensor& Tensor::relub_ew_inplace(Tensor& dy, const Tensor& x)
+{
+    return __ew_2in_inplace__<EW_2IN_TYPE::RELUB>(dy, x);
+}
+
+Tensor& Tensor::gelub_ew_inplace(Tensor& x, const Tensor& dy)
+{
+    return __ew_2in_inplace__<EW_2IN_TYPE::GELUB>(x, dy);
+}
+
+Tensor& Tensor::sqrt_inplace(Tensor& A)
+{
+    return __ew_1in_inplace__<EW_1IN_TYPE::SQRT>(A);
+}
+
+Tensor& Tensor::sqrt()
+{
+    return Tensor::sqrt_inplace(*this);
 }
 
 Tensor Tensor::operator+(const Tensor& other) const
 {
     return add_ew(*this, other);
+}
+
+Tensor Tensor::operator+(float value) const
+{
+    auto temp = Tensor(1);
+    temp.fill(value);
+    return temp + *this;
 }
 
 Tensor Tensor::operator-(const Tensor& other) const
