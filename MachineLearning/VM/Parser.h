@@ -39,6 +39,7 @@ private:
 	QHash<QString, NameAndConfig> lossConfig;
 	NameAndConfig optimizerWithConfig;
 	QStringList portNameList;
+	QVector<GPointer> oplistcache;
 };
 
 

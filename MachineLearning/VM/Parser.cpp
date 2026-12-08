@@ -13,10 +13,12 @@ void Parser::setData(const GraphDataConfig& config)
 
 void Parser::parseForwardAndBackward(AstList& astlist, bool isLoss)
 {
-	auto opList = generateOpList();
+	if (oplistcache.isEmpty()) {
+		oplistcache = generateOpList();
+	}
 	QVector<APointer> forwardStatements;
 	QVector<APointer> backwardStatements;
-	for (auto iter = opList.begin(); iter != opList.end(); ++iter) {
+	for (auto iter = oplistcache.begin(); iter != oplistcache.end(); ++iter) {
 		auto obj = *iter;
 		assert(obj->getType() != GNodeType::Variable);
 		QVector<APointer> inputs;
@@ -78,6 +80,8 @@ QStringList Parser::getIntermediateVars()
 
 QVector<GPointer> Parser::generateOpList()
 {
+	size_t id = 0;
+
 	QSet<GPointer> visited;
 	QSet<GPointer> onStack;
 	QVector<GPointer> result;
@@ -95,8 +99,11 @@ QVector<GPointer> Parser::generateOpList()
 		onStack.remove(n);
 		visited.insert(n);
 
-		if (n->getType() != GNodeType::Variable)
+		if (n->getType() != GNodeType::Variable) {
 			result.append(n);
+			QString name = n->getBaseName() + QString("_%1").arg(id++);
+			n->setName(name);
+		}
 	};
 	for (auto p : graph.outputs)
 		dfs(p);
@@ -169,11 +176,6 @@ QVector<APointer> Parser::parseAllDefines() {
 		case GNodeType::Conv2DOp: {
 			auto obj = (Conv2DOperatorNode*)(op.get());
 			QVariantHash configData;
-			configData["H"] = obj->H;
-			configData["W"] = obj->W;
-			configData["OH"] = obj->OH;
-			configData["OW"] = obj->OW;
-			configData["I"] = obj->I;
 			configData["O"] = obj->O;
 			configData["K"] = obj->K;
 			configData["stride"] = obj->stride;
@@ -186,6 +188,13 @@ QVector<APointer> Parser::parseAllDefines() {
 		case GNodeType::ReLUOp: {
 			auto obj = (ReluOperatorNode*)(op.get());
 			QString name = "ReLUOperator";
+			auto d = makeShared<OperatorDefineANode>(name, obj->name);
+			statements.append(d);
+			break;
+		}
+		case GNodeType::GeLUOp: {
+			auto obj = (GeluOperatorNode*)(op.get());
+			QString name = "GeLUOperator";
 			auto d = makeShared<OperatorDefineANode>(name, obj->name);
 			statements.append(d);
 			break;
@@ -237,12 +246,35 @@ QVector<APointer> Parser::parseAllDefines() {
 			statements.append(d);
 			break;
 		}
+		case GNodeType::Matmul: {
+			auto obj = (MatmulOperatorNode*)(op.get());
+			QString name = "MatmulOperator";
+			auto d = makeShared<OperatorDefineANode>(name, obj->name);
+			statements.append(d);
+			break;
+		}
+		case GNodeType::MatTranspose: {
+			auto obj = (MatTransposeNode*)(op.get());
+			QString name = "MatTransposeOperator";
+			auto d = makeShared<OperatorDefineANode>(name, obj->name);
+			statements.append(d);
+			break;
+		}
 		case GNodeType::BatchNorm: {
 			auto obj = (BatchNormGNode*)(op.get());
 			QString name = "BatchNormOperator";
 			QVariantHash configData;
 			configData["C"] = obj->C;
 			configData["m"] = obj->m;
+			configData["e"] = obj->eps;
+			auto d = makeShared<OperatorDefineANode>(name, obj->name, std::move(configData));
+			statements.append(d);
+			break;
+		}
+		case GNodeType::LayerNorm: {
+			auto obj = (LayerNormGNode*)(op.get());
+			QString name = "LayerNormOperator";
+			QVariantHash configData;
 			configData["e"] = obj->eps;
 			auto d = makeShared<OperatorDefineANode>(name, obj->name, std::move(configData));
 			statements.append(d);
@@ -267,6 +299,25 @@ QVector<APointer> Parser::parseAllDefines() {
 			statements.append(d);
 			break;
 		}
+		case GNodeType::Param: {
+			auto obj = (ParamOperatorNode*)(op.get());
+			QString name = "ParamOperator";
+			QVariantHash configData;
+			configData["type"] = QVariant::fromValue(obj->type);
+			configData["config"] = QVariant::fromValue(obj->config);
+			auto d = makeShared<OperatorDefineANode>(name, op->getName(), std::move(configData));
+			statements.append(d);
+			break;
+		}
+		case GNodeType::Dropout: {
+			auto obj = (DropoutGNode*)(op.get());
+			QString name = "DropoutOperator";
+			QVariantHash configData;
+			configData["p"] = obj->p;
+			auto d = makeShared<OperatorDefineANode>(name, op->getName(), std::move(configData));
+			statements.append(d);
+			break;
+		}
 		case GNodeType::Variable:
 		default:
 			break;
@@ -288,7 +339,11 @@ QVector<APointer> Parser::parseLossFuntionDefine()
 
 APointer Parser::parseOptimizerDefine()
 {
-	auto namelist = ops.keys();
+	//auto namelist = ops.keys();
+	QList<QString> namelist;
+	for (const auto& p : ops.values()) {
+		namelist.append(p->getName());
+	}
 	return makeShared<OptimizerDefineANode>
 		(optimizerWithConfig.name, std::move(namelist), optimizerWithConfig.config);
 }

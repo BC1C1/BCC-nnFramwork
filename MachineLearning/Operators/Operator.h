@@ -3,10 +3,7 @@
 #include <qvector.h>
 #include "Tensor.h"
 #include "qsharedpointer.h"
-
-enum class OptimizerConfig {
-	ADAM, ADAMW
-};
+#include "OptimizerConfig.h"
 
 struct OperatorParam {
 	Tensor* w, *g, *m, *v;
@@ -27,12 +24,37 @@ public:
 	virtual int getOutputCount() const = 0;
 
 	virtual ~Operator() = default;
+public:
+	QString name;
 };
 
 class ParamsOp : public Operator
 {
 public:
-	ParamsOp(OptimizerConfig type) : type(type) {}
+	ParamsOp(OptimizerConfig type, ParamInitConfig config, const QString& username) 
+		: type(type), whash(qHash(username)) {
+		w = Tensor();
+		auto t = config.config.type;
+		switch (t)
+		{
+		case ParamInitType::InitType::Zero:
+			w = Tensor::zero(config.shape);
+			break;
+		case ParamInitType::InitType::One:
+			w = Tensor(config.shape);
+			w.fill(1);
+			break;
+		case ParamInitType::InitType::Randn:
+			w = Tensor::randn(config.shape, config.config.scale, whash);
+			break;
+		default:
+			throw std::runtime_error("Unclear ParamInitType");
+			break;
+		}
+		d = Tensor::zeroLike(w);
+		m = Tensor::zeroLike(w);
+		v = Tensor::zeroLike(w);
+	}
 public:
 	virtual QVector<OperatorParam> getParams() override {
 		return {
@@ -44,25 +66,36 @@ public:
 private:
 	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == getInputCount());
-		w = matrixes[0];
-		reshape(w);
 		return { w };
 	}
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == getOutputCount());
 		d = matrixes[0];
-		return {d};
-	}
-private:
-	void reshape(const Tensor& w) {
-		if (!w.isSameShape(m)) {
-			m = Tensor::zeroLike(w);
-			v = Tensor::zeroLike(w);
-		}
+		return { Tensor() };
 	}
 private:
 	Tensor w, d, m, v;
 	OptimizerConfig type;
+	size_t whash;
+};
+
+class MatTransposeOp : public Operator
+{
+public:
+	MatTransposeOp() {}
+public:
+	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		return { matrixes[0].transpose() };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		return { matrixes[0].transpose() };
+	}
 };
 
 class MatmulOp : public Operator
@@ -117,25 +150,48 @@ private:
 	Basic::View x1View, x2View;
 };
 
+class DropoutOp : public Operator
+{
+public:
+	struct DropoutConfig { float p; };
+public:
+	DropoutOp(const DropoutConfig& config, const QString& username) 
+		: p(config.p), layerhash(qHash(username)) {}
+public:
+	virtual QVector<OperatorParam> getParams() override { return {}; }
+	virtual int getInputCount() const override { return 1; }
+	virtual int getOutputCount() const override { return 1; }
+private:
+	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
+		assert(matrixes.size() == getInputCount());
+		auto x = matrixes[0];
+		if (!isTrain) return { x };
+		if (!rand.isSameShape(x)) rand = Tensor::noInitLike(x);
+		launchFillByHash(rand.data(), rand.size(), 42, layerhash, step);
+		step++;
+		return { x.drop_inplace(rand, p) };
+	}
+	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
+		assert(matrixes.size() == getOutputCount());
+		auto grad = matrixes[0];
+		return { grad.drop_inplace(rand, p) };
+	}
+private:
+	Tensor rand;
+	float p;
+	size_t layerhash, step = 0;
+};
+
 class Conv2DOp : public Operator
 {
 public:
 	struct Conv2DConfigData {
-		size_t H, W, OH, OW, I, O, K, stride, padding;
+		size_t O, K, stride, padding;
 	};
 public:
 	Conv2DOp() {}
-	Conv2DOp(const Conv2DConfigData& data) : data(data) {
-		W = Tensor::randn({ data.O, data.I * data.K * data.K },
-			std::sqrt(2.0 / (data.I * data.K * data.K)));
-		b = Tensor::zero(1, data.O);
-		dW = Tensor::zero(data.O, data.I * data.K * data.K);
-		db = Tensor::zero(1, data.O);
-		mW = Tensor::zero(data.O, data.I * data.K * data.K);
-		mb = Tensor::zero(1, data.O);
-		vW = Tensor::zero(data.O, data.I * data.K * data.K);
-		vb = Tensor::zero(1, data.O);
-	}
+	Conv2DOp(const Conv2DConfigData& data, const QString& username) 
+		: data(data), whash(qHash(username)) {}
 public:
 	virtual QVector<OperatorParam> getParams() override {
 		return QVector<OperatorParam>{
@@ -151,32 +207,56 @@ private:
 		// out is (N, (O OH OW))
 		assert(matrixes.size() == 1);
 		const Tensor& x = matrixes[0];
+		reshape(x);
 		auto N = x.dim(0);
-		A = x.view({ N, data.I * data.H * data.W })
-			.im2col(N, data.I, data.H, data.W, data.K, data.stride, data.padding);
-		Tensor ret(N, data.O * data.OH * data.OW);
-		launchConv2DGemmKernel(A.data(), W.data(), b.data(), ret.data(), N, data.OH, data.OW,
-			data.I, data.O, data.K);
-		return { ret.view({ N, data.O, data.OH, data.OW }) };
+		H_ = x.dim(2);
+		W_ = x.dim(3);
+		OH = (H_ + 2 * data.padding - data.K) / data.stride + 1;
+		OW = (W_ + 2 * data.padding - data.K) / data.stride + 1;
+		A = x.view({ N, I * H_ * W_ })
+			.im2col(N, I, H_, W_, data.K, data.stride, data.padding);
+		Tensor ret(N, data.O * OH * OW);
+		launchConv2DGemmKernel(A.data(), W.data(), b.data(), ret.data(), N, OH, OW,
+			I, data.O, data.K);
+		return { ret.view({ N, data.O, OH, OW }) };
 	}
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
 		assert(matrixes.size() == 1);
 		const Tensor& grad = matrixes[0];
 		auto N = grad.dim(0);
-		auto dP = grad.view({ N, data.O, data.OH, data.OW });
+		auto dP = grad.view({ N, data.O, OH, OW });
 		dP = dP.permute({ 0, 2, 3, 1 }).contiguous();
-		dP = dP.view({ N * data.OH * data.OW, data.O });
+		dP = dP.view({ N * OH * OW, data.O });
 		dW = dP.transpose().matmul(A);
 		db = dP.sumCols();
 		auto dA = dP.matmul(W);
-		auto ret = dA.col2im(N, data.I, data.H, data.W, data.K, data.stride, data.padding);
-		return { ret.view({ N, data.I, data.H, data.W }) };
+		auto ret = dA.col2im(N, I, H_, W_, data.K, data.stride, data.padding);
+		return { ret.view({ N, I, H_, W_ }) };
 	}
 private:
+	void reshape(const Tensor& x) {
+		auto I = x.dim(1);
+		if (I != this->I) {
+			W = Tensor::randn({ data.O, I * data.K * data.K },
+				std::sqrt(2.0 / (I * data.K * data.K)), whash);
+			b = Tensor::zero(1, data.O);
+			dW = Tensor::zero(data.O, I * data.K * data.K);
+			db = Tensor::zero(1, data.O);
+			mW = Tensor::zero(data.O, I * data.K * data.K);
+			mb = Tensor::zero(1, data.O);
+			vW = Tensor::zero(data.O, I * data.K * data.K);
+			vb = Tensor::zero(1, data.O);
+			this->I = I;
+		}
+	}
+private:
+	size_t I = 0;
+	size_t H_, W_, OH, OW;
 	Conv2DConfigData data;
 	Tensor A;
 	Tensor dW, db, mW, mb, vW, vb;
 	Tensor W, b;
+	size_t whash;
 };
 
 class LinearOp : public Operator
@@ -185,8 +265,8 @@ public:
 	struct LinearConfitData { size_t I, O; };
 public:
 	LinearOp() {}
-	LinearOp(const LinearConfitData& data) : data(data) {
-		W = Tensor::randn({ data.O, data.I }, sqrt(2.0f / data.I));
+	LinearOp(const LinearConfitData& data, const QString& username) : data(data), whash(qHash(username)) {
+		W = Tensor::randn({ data.O, data.I }, sqrt(2.0f / data.I), whash);
 		b = Tensor::zero(1, data.O);
 		dW = Tensor::zero(data.O, data.I);
 		db = Tensor::zero(1, data.O);
@@ -223,6 +303,7 @@ private:
 	Tensor x;
 	Tensor W, b;
 	Tensor dW, db, mW, mb, vW, vb;
+	size_t whash;
 };
 
 // see dim(1) as feature
@@ -384,7 +465,7 @@ private:
 	virtual QVector<Tensor> forward(const QVector<Tensor>& matrixes, bool isTrain) override {
 		assert(matrixes.size() == 1);
 		const Tensor& x = matrixes[0];
-		forwardCache = Tensor::gelu(x);
+		forwardCache = Tensor::relu(x);
 		return { forwardCache };
 	}
 	virtual QVector<Tensor> backward(const QVector<Tensor>& matrixes) override {
@@ -621,8 +702,9 @@ public:
 	struct EmbeddingConfig { size_t V, D; };
 public:
 	EmbeddingOp() {}
-	EmbeddingOp(const EmbeddingConfig& config) : V(config.V), D(config.D) {
-		wordList = Tensor::randn({ V, D });
+	EmbeddingOp(const EmbeddingConfig& config, const QString& username) 
+		: V(config.V), D(config.D), whash(qHash(username)) {
+		wordList = Tensor::randn({ V, D }, 1.0f, whash);
 		dw = Tensor::zero(V, D);
 		mw = Tensor::zero(V, D);
 		vw = Tensor::zero(V, D);
@@ -658,6 +740,7 @@ private:
 	Tensor dw, mw, vw;
 	Tensor x_;
 	size_t V, D;
+	size_t whash;
 };
 
 class AttentionOp : public Operator
@@ -665,7 +748,11 @@ class AttentionOp : public Operator
 public:
 	struct AttentionConfig {};
 public:
-	AttentionOp(const AttentionConfig& config) {}
+	AttentionOp(const AttentionConfig& config) : 
+		qhash_(qHash(name + "q")),
+		khash(qHash(name + "k")),
+		vhash(qHash(name + "v"))
+		{}
 	virtual int getInputCount() const override { return 1; }
 	virtual int getOutputCount() const override { return 1; }
 	virtual QVector<OperatorParam> getParams() override {
@@ -715,9 +802,9 @@ private:
 	void reshape(size_t D) {
 		if (this->D != D) {
 			this->D = D;
-			Wq = Tensor::randn({ D, D });
-			Wk = Tensor::randn({ D, D });
-			Wv = Tensor::randn({ D, D });
+			Wq = Tensor::randn({ D, D }, 1.0f, qhash_);
+			Wk = Tensor::randn({ D, D }, 1.0f, khash);
+			Wv = Tensor::randn({ D, D }, 1.0f, vhash);
 			dq = Tensor::zero({ D, D });
 			dk = Tensor::zero({ D, D });
 			dv = Tensor::zero({ D, D });
@@ -734,6 +821,7 @@ private:
 	Tensor Wq, Wk, Wv;
 	Tensor dq, dk, dv, mq, mk, mv, vq, vk, vv;
 	Tensor x, P, Q, K, V;
+	size_t qhash_, khash, vhash;
 };
 
 class MultiHeadAttentionOp : public Operator
@@ -741,7 +829,12 @@ class MultiHeadAttentionOp : public Operator
 public:
 	struct MultiHeadAttentionConfig { size_t H; };
 public:
-	MultiHeadAttentionOp(const MultiHeadAttentionConfig& config) : H(config.H) {}
+	MultiHeadAttentionOp(const MultiHeadAttentionConfig& config, const QString& username) : H(config.H),
+		qhash_(qHash(username + "q")),
+		khash(qHash(username + "k")),
+		vhash(qHash(username + "v")),
+		ohash(qHash(username + "o"))
+		{}
 public:
 	virtual int getInputCount() const override { return 1; }
 	virtual int getOutputCount() const override { return 1; }
@@ -808,10 +901,10 @@ private:
 		if (D % H != 0) throw std::runtime_error("unexceped num for head");
 		if (this->D != D) {
 			this->D = D;
-			Wq = Tensor::randn({ D, D });
-			Wk = Tensor::randn({ D, D });
-			Wv = Tensor::randn({ D, D });
-			Wo = Tensor::randn({ D, D });
+			Wq = Tensor::randn({ D, D }, 1.0f, qhash_);
+			Wk = Tensor::randn({ D, D }, 1.0f, khash);
+			Wv = Tensor::randn({ D, D }, 1.0f, vhash);
+			Wo = Tensor::randn({ D, D }, 1.0f, ohash);
 			dq = Tensor::zero({ D, D });
 			dk = Tensor::zero({ D, D });
 			dv = Tensor::zero({ D, D });
@@ -831,6 +924,7 @@ private:
 	Tensor Wq, Wk, Wv, Wo;
 	Tensor dq, dk, dv, do_, mq, mk, mv, mo, vq, vk, vv, vo;
 	Tensor x, Q, K, V, P, C;
+	size_t qhash_, khash, vhash, ohash;
 };
 
 class LayerNormOp : public Operator

@@ -1,27 +1,27 @@
 #include "MObject.h"
 
 using pointer = MObject::pointer;
-OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData) : MObject(MType::Operator)
+OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData) 
+	: MObject(MType::Operator)
 {
+	auto username = configData["username"].toString();
 	if (opName == "LinearOperator") {
 		size_t I = configData["I"].toInt();
 		size_t O = configData["O"].toInt();
-		op = makeShared<LinearOp>(LinearOp::LinearConfitData{ I, O });
+		op = makeShared<LinearOp>(LinearOp::LinearConfitData{ I, O }, username);
 	}
 	else if (opName == "Conv2DOperator") {
-		size_t H = configData["H"].toInt();
-		size_t W = configData["W"].toInt();
-		size_t I = configData["I"].toInt();
 		size_t O = configData["O"].toInt();
-		size_t OH = configData["OH"].toInt();
-		size_t OW = configData["OW"].toInt();
 		size_t K = configData["K"].toInt();
 		size_t stride = configData["stride"].toInt();
 		size_t padding = configData["padding"].toInt();
-		op = makeShared<Conv2DOp>(Conv2DOp::Conv2DConfigData{ H, W, OH, OW, I, O, K, stride, padding });
+		op = makeShared<Conv2DOp>(Conv2DOp::Conv2DConfigData{ O, K, stride, padding }, username);
 	}
 	else if (opName == "ReLUOperator") {
 		op = makeShared<ReLUOp>();
+	}
+	else if (opName == "GeLUOperator") {
+		op = makeShared<GeLUOp>();
 	}
 	else if (opName == "MaxPool2DOperator") {
 		size_t H = configData["H"].toInt();
@@ -59,14 +59,34 @@ OperatorObject::OperatorObject(const QString& opName, QVariantHash&& configData)
 		float e = configData["e"].toFloat();
 		op = makeShared<BatchNormOp>(BatchNormOp::BatchNormConfig{ C, m, e });
 	}
+	else if (opName == "LayerNormOperator") {
+		float e = configData["e"].toFloat();
+		op = makeShared<LayerNormOp>(LayerNormOp::LayerNormConfig{ e });
+	}
 	else if (opName == "EmbeddingOperator") {
 		size_t V = configData["V"].toInt();
 		size_t D = configData["D"].toInt();
-		op = makeShared<EmbeddingOp>(EmbeddingOp::EmbeddingConfig{ V, D });
+		op = makeShared<EmbeddingOp>(EmbeddingOp::EmbeddingConfig{ V, D }, username);
 	}
 	else if (opName == "AttentionOperator") {
 		size_t H = configData["H"].toInt();
-		op = makeShared<MultiHeadAttentionOp>(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H });
+		op = makeShared<MultiHeadAttentionOp>(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H }, username);
+	}
+	else if (opName == "ParamOperator") {
+		auto type = configData["type"].value<OptimizerConfig>();
+		auto config = configData["config"].value<ParamInitConfig>();
+		auto name = configData["username"].toString();
+		op = makeShared<ParamsOp>(type, config, name); 
+	}
+	else if (opName == "MatmulOperator") {
+		op = makeShared<MatmulOp>();
+	}
+	else if (opName == "MatTransposeOperator") {
+		op = makeShared<MatTransposeOp>();
+	}
+	else if (opName == "DropoutOperator") {
+		auto p = configData["p"].toFloat();
+		op = makeShared<DropoutOp>(DropoutOp::DropoutConfig{ p }, username);
 	}
 }
 
@@ -331,7 +351,7 @@ DatasetObject::DatasetObject(size_t validsize, size_t batchsize, pointer dataset
 	auto values = this->dataset->values();
 	assert(values[0]->getType() == MType::Tensor);
 	auto mobj = (TensorObject*)(values[0].get());
-	this->N = mobj->tensor_ptr()->rows();
+	this->N = mobj->tensor_ptr()->dim(0);
 	std::mt19937 rng(42);
 	std::vector<size_t> list(N);
 	std::iota(list.begin(), list.end(), 0);

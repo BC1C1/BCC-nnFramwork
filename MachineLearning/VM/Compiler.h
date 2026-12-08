@@ -33,6 +33,8 @@ private:
 		for (const auto& s : b->statements) {
 			if (s->type == ANodeType::OperatorDefine) {
 				auto opDefine = (OperatorDefineANode*)(s.get());
+				auto& config = opDefine->configData;
+				config.insert("username", opDefine->userName);
 				cache.push_back({ Code::LOAD_STRING, opDefine->opName });
 				cache.push_back({ Code::CREATE_OP, QVariant::fromValue(opDefine->configData) });
 				cache.push_back({ Code::STORE_VAR, opDefine->userName });

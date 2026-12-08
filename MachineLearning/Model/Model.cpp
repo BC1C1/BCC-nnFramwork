@@ -15,15 +15,19 @@ void Model::setAdamAsOptimizer(double lr, double beta1, double beta2, double eps
 
 void Model::setBatchsize(size_t newSize) { batchsize = newSize; }
 
-GPointer Model::makeInput(const QString& name) {
-	auto obj = makeShared<VariableNode>(name);
-	graph.inputs.insert(obj);
-	return obj;
+FakeTensor Model::makeInput(const QString& name) {
+	return context.makeInput(name);
 }
 
-void Model::addOutput(GPointer var, const QString& name) {
-	var->setName(name);
-	graph.outputs.insert(var);
+FakeTensor Model::makeParam(const QString& name, const std::vector<size_t>& shape,
+	InitConfig config, OptimizerConfig type)
+{
+	if (name.startsWith("!")) throw std::runtime_error("invalid name");
+	return context.makeParam(name, shape, config, type);
+}
+
+void Model::addOutput(const FakeTensor& var, const QString& name) {
+	context.addOutput(var, name);
 }
 
 void Model::bindInput(const QString& inputName, const Tensor& inputData) {
@@ -64,70 +68,79 @@ void Model::setValidRadio(double ratio) {
 	this->ratio = ratio;
 }
 
-void Model::addLinear(const QString& name, size_t I, size_t O) {
-	//auto W = makeShared<ParamOperatorNode>(std::vector<size_t>{ I, O });
-	//auto b = makeShared<ParamOperatorNode>(std::vector<size_t>{ O });
+FakeTensor Model::addLinear(const QString& name, size_t I, size_t O) {
+
 	auto obj = makeShared<LinearOperatorNode>(I, O);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addReLU(const QString& name) {
+FakeTensor Model::addReLU(const QString& name) {
 	auto obj = makeShared<ReluOperatorNode>();
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addConv2D(const QString& name, size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding) {
-	auto obj = makeShared<Conv2DOperatorNode>(H, W, I, O, K, stride, padding);
+FakeTensor Model::addConv2D(const QString& name, size_t O, size_t K, size_t stride, size_t padding) {
+	auto obj = makeShared<Conv2DOperatorNode>(O, K, stride, padding);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding) {
+FakeTensor Model::addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding) {
 	auto obj = makeShared<MaxPool2DOperatorNode>(H, W, C, K, stride, padding);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding, bool isCountPad)
+FakeTensor Model::addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride, size_t padding, bool isCountPad)
 {
 	auto obj = makeShared<AvgPool2DOperatorNode>(H, W, C, K, stride, padding, isCountPad);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addFlatten(const QString& name)
+FakeTensor Model::addFlatten(const QString& name)
 {
 	auto obj = makeShared<FlattenOperatorGNode>();
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addAdd(const QString& name)
+FakeTensor Model::addAdd(const QString& name)
 {
 	auto obj = makeShared<AddOpGNode>();
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addBatchNorm(const QString& name, size_t C, float momentum, float eps)
+FakeTensor Model::addBatchNorm(const QString& name, size_t C, float momentum, float eps)
 {
 	auto obj = makeShared<BatchNormGNode>(C, momentum, eps);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addEmbedding(const QString& name, size_t V, size_t D)
+FakeTensor Model::addEmbedding(const QString& name, size_t V, size_t D)
 {
 	auto obj = makeShared<EmbeddingGNode>(V, D);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-void Model::addAttention(const QString& name, size_t H)
+FakeTensor Model::addAttention(const QString& name, size_t H)
 {
 	auto obj = makeShared<AttentionGNode>(H);
 	registerLayer(obj, name);
+	return FakeTensor(&context, obj);
 }
 
-GPointer Model::getLayer(const QString& name) {
+FakeTensor Model::getLayer(const QString& name) {
+	auto& layers = context.layers;
 	auto iter = layers.find(name);
 	if (iter == layers.end())
 		throw std::runtime_error("layer do not exists: " + name.toStdString());
-	return iter.value();
-}
+	return FakeTensor(&context, iter.value());}
 
 void Model::run() {
 	// 建图
@@ -136,13 +149,13 @@ void Model::run() {
 	validCheck();
 	fillDefaultLossWithCheck();
 	GraphDataConfig config;
-	config.graph = graph;
+	config.graph = context.graph;
 	config.lossConfig = lossFunctionNameAndConfig;
-	config.ops = layers;
+	config.ops = context.layers;
 	config.optimizerWithConfig = optimizerWithConfig;
 	config.portNameList = dataSet.keys();
 	FlowBuilder builder(config);
-	declare(builder);
+	declare(builder);				// generatelist 调用点，真正的bug是可能多次调用
 	// 初始化Core
 	auto validsize = validRatioAndGetValidsize();
 	core.setData(dataSet, validsize, batchsize, testset);
@@ -150,16 +163,19 @@ void Model::run() {
 	core.setObserver(builder.getObserves());
 	core.compile();
 	core.setOutputFunc(outputFunc);
+	core.setFreeParams(context.freeParamsInitConfig);
 	core.run();
 }
 
 void Model::registerLayer(GPointer obj, const QString& name)
 {
-	obj->setName(name);
-	auto iter = layers.find(name);
-	if (iter == layers.end())
-		layers[name] = obj;
-	else throw std::runtime_error("layer already exists: " + name.toStdString());
+	//auto& layers = context.layers;
+	//obj->setName(name);
+	//auto iter = layers.find(name);
+	//if (iter == layers.end())
+	//	layers[name] = obj;
+	//else throw std::runtime_error("layer already exists: " + name.toStdString());
+	context.registerOperator(obj, name);
 }
 
 void Model::buildGraph() {
@@ -172,12 +188,13 @@ void Model::buildGraph() {
 size_t Model::validRatioAndGetValidsize() {
 	if (ratio < 0 || ratio > 1)
 		throw std::runtime_error(QString("invalid radio: %1").arg(ratio).toStdString());
-	size_t N = dataSet.values()[0].rows();
+	size_t N = dataSet.values()[0].dim(0);
 	return (size_t)(N * ratio);
 }
 
 void Model::validCheck() {
 	// input和output内不能重复
+	auto& graph = context.graph;
 	QSet<QString> ports;
 	for (const auto& ou : graph.outputs) {
 		ports.insert(naming::real(ou->getName()));
@@ -211,6 +228,7 @@ void Model::validCheck() {
 }
 
 void Model::fillDefaultLossWithCheck() {
+	auto& graph = context.graph;
 	for (const auto& out : graph.outputs) {
 		auto name = out->getName();
 		if (!lossFunctionNameAndConfig.contains(name)) {

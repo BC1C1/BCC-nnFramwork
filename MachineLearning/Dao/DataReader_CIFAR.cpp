@@ -49,6 +49,7 @@ void DataReader_CIFAR::readTrain()
 	cudaMemcpyAsync(trainData.data_gpu(), trainBodyRowData, sizeof(float) * bodySize * batchSize * 5, cudaMemcpyHostToDevice, getStream());
 	cudaMemcpyAsync(trainLabel.data_gpu(), trainLabelRawData, sizeof(float) * classes * batchSize * 5, cudaMemcpyHostToDevice, getStream());
 	delete[] trainLabelRawData; delete[] trainBodyRowData;
+	trainData = trainData.view({ trainData.dim(0), 3, 32, 32 });
 	std::cout << "data for train is ready" << std::endl;
 }
 
@@ -103,5 +104,6 @@ void DataReader_CIFAR::readTest()
 
 	delete[] labelRaw;
 	delete[] bodyRaw;
+	testData = testData.view({ testData.dim(0), 3, 32, 32 });
 	std::cout << "data for test is ready" << std::endl;
 }

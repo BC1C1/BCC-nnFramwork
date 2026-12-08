@@ -197,7 +197,7 @@ public:
 	static Tensor zeroLike(const Tensor& other);
 	static Tensor zero(const Array& shape);
 	static Tensor zero(size_t r, size_t c) { return zero({ r, c }); }
-	static Tensor randn(const Array& shape, float scale = 1.0f);
+	static Tensor randn(const Array& shape, float scale = 1.0f, uint64_t seed = 42);
 	void fill(float value);                                  // 原地
 
 	static Tensor scaleMul(const Tensor& A, float value);
@@ -379,6 +379,7 @@ public:
 	static Tensor gelu(const Tensor& A);
 	static Tensor gelu_b(const Tensor& x, const Tensor& dy);
 	static Tensor sqrt(const Tensor& A);
+	static Tensor drop(const Tensor& x, const Tensor& rand, float p);
 	static Tensor& add_ew_inplace(Tensor& A, const Tensor& B);
 	static Tensor& sub_ew_inplace(Tensor& A, const Tensor& B);
 	static Tensor& mul_ew_inplace(Tensor& A, const Tensor& B);
@@ -388,7 +389,10 @@ public:
 	static Tensor& relub_ew_inplace(Tensor& dy, const Tensor& x);
 	static Tensor& gelub_ew_inplace(Tensor& x, const Tensor& dy);
 	static Tensor& sqrt_inplace(Tensor& A);
+	static Tensor& drop_inplace(Tensor& x, const Tensor& rand, float p);
 	Tensor& sqrt();
+	Tensor& drop_inplace(const Tensor& rand, float p);
+	Tensor drop(const Tensor& rand, float p) const;
 	Tensor operator+(const Tensor& other) const;
 	Tensor operator+(float value) const;
 	Tensor operator-(const Tensor& other) const;

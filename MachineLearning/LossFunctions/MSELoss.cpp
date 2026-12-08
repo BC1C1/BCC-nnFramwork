@@ -8,7 +8,7 @@ double MSELoss::forward(const Tensor& pred, const Tensor& real)
     assert(real.cols() == N);
     pred_cache = pred; 
     real_cache = real; // 因为backward对它也是只读，所以没关系
-    reshape(M, N);
+    reshape(pred);
     return launchMSELossForward(pred.data_gpu(), real.data_gpu(), M, N);
 }
 
@@ -20,10 +20,10 @@ Tensor MSELoss::backward()
     return backwardCache;
 }
 
-void MSELoss::reshape(size_t M, size_t N)
+void MSELoss::reshape(const Tensor& pred)
 {
     // 其实N不会变
-    if (backwardCache.rows() != M || backwardCache.cols() != N) {
-        backwardCache = Tensor(M, N);
+    if (!backwardCache.isSameShape(pred)) {
+        backwardCache = Tensor::noInitLike(pred);
     }
 }

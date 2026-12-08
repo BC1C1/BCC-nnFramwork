@@ -2,6 +2,11 @@
 
 Core::Core() :isCompile(false) {}
 
+void Core::setFreeParams(const QHash<QString, ParamInitConfig>& freeParamInitConfigTable)
+{
+	interpreter.setFreeParams(freeParamInitConfigTable);
+}
+
 void Core::setData(const QHash<QString, Tensor>& dataSet, 
 	size_t validsize, size_t batchsize, const QHash<QString, Tensor>& testset) {
 	interpreter.setDataSet(dataSet, validsize, batchsize, testset);

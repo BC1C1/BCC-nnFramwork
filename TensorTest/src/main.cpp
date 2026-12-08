@@ -194,6 +194,8 @@ int main(int argc, char** argv)
     runGroup("T18 多头 Attention（语义对拍 / 头隔离）", &tt::runT18);
     runGroup("T19 LayerNorm（前向对拍 / 平移不变 / 中心差分 / 退化输入）", &tt::runT19);
     runGroup("T20 reduceTo（广播反向：维度对齐 / 非法目标 / 非连续）", &tt::runT20);
+    runGroup("T21 细粒度算子（Matmul / Add 广播 / Transpose / GeLU）", &tt::runT21);
+    runGroup("T22 端到端（建图 -> Parser -> Compiler -> Interpreter）", &tt::runT22);
 
     printf("\n########## 全部测试结束：失败 %d 条 ##########\n", tt::fails());
     return tt::fails();

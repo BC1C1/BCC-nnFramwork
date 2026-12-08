@@ -40,6 +40,16 @@ void Interpreter::setDataSet(const QHash<QString, Tensor>& dataSet, size_t valid
 	currEnvir()->assignHere("!testdataset", datasetobj1);
 }
 
+void Interpreter::setFreeParams(const QHash<QString, ParamInitConfig>& freeParamInitConfigTable)
+{
+	auto set = freeParamInitConfigTable.keys();
+	std::sort(set.begin(), set.end());
+	for (const auto& name : set) {
+		auto tensorObj = makeShared<TensorObject>(Tensor());
+		currEnvir()->assignHere(name, tensorObj);
+	}
+}
+
 void Interpreter::run() {
 	while (true) {
 		bool isGo = true;

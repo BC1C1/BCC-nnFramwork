@@ -26,155 +26,80 @@ static const char* kDatasetDir = kUseCifar100
 class CifarVGGModel : public Model
 {
 public:
-    CifarVGGModel() {
-        // ================= Stem (32x32) =================
-        addConv2D("conv1", 32, 32, 3, 16, 3, 1, 1);
-        addBatchNorm("bn1", 16, 0.1f, 1e-5f);
-        addReLU("relu1");
-
-        // ================= Stage 1 (32x32, 16通道) =================
-        for (int i = 1; i <= 3; ++i) {
-            QString p = QString("s1_b%1_").arg(i);
-            addConv2D(p + "c1", 32, 32, 16, 16, 3, 1, 1);
-            addBatchNorm(p + "bn1", 16, 0.1f, 1e-5f);
-            addReLU(p + "r1");
-            addConv2D(p + "c2", 32, 32, 16, 16, 3, 1, 1);
-            addBatchNorm(p + "bn2", 16, 0.1f, 1e-5f);
-            addAdd(p + "add");
-            addReLU(p + "r2");
-        }
-
-        // ================= Stage 2 (16x16, 32通道) =================
-        for (int i = 1; i <= 3; ++i) {
-            QString p = QString("s2_b%1_").arg(i);
-            if (i == 1) {
-                // 降采样 Block
-                addConv2D(p + "c1", 32, 32, 16, 32, 3, 2, 1);
-                addBatchNorm(p + "bn1", 32, 0.1f, 1e-5f);
-                addReLU(p + "r1");
-                addConv2D(p + "c2", 16, 16, 32, 32, 3, 1, 1);
-                addBatchNorm(p + "bn2", 32, 0.1f, 1e-5f);
-                // Shortcut
-                addConv2D(p + "sc", 32, 32, 16, 32, 1, 2, 0);
-                addBatchNorm(p + "bn_sc", 32, 0.1f, 1e-5f);
-                addAdd(p + "add");
-                addReLU(p + "r2");
-            }
-            else {
-                // 普通 Block
-                addConv2D(p + "c1", 16, 16, 32, 32, 3, 1, 1);
-                addBatchNorm(p + "bn1", 32, 0.1f, 1e-5f);
-                addReLU(p + "r1");
-                addConv2D(p + "c2", 16, 16, 32, 32, 3, 1, 1);
-                addBatchNorm(p + "bn2", 32, 0.1f, 1e-5f);
-                addAdd(p + "add");
-                addReLU(p + "r2");
-            }
-        }
-
-        // ================= Stage 3 (8x8, 64通道) =================
-        for (int i = 1; i <= 3; ++i) {
-            QString p = QString("s3_b%1_").arg(i);
-            if (i == 1) {
-                // 降采样 Block
-                addConv2D(p + "c1", 16, 16, 32, 64, 3, 2, 1);
-                addBatchNorm(p + "bn1", 64, 0.1f, 1e-5f);
-                addReLU(p + "r1");
-                addConv2D(p + "c2", 8, 8, 64, 64, 3, 1, 1);
-                addBatchNorm(p + "bn2", 64, 0.1f, 1e-5f);
-                // Shortcut
-                addConv2D(p + "sc", 16, 16, 32, 64, 1, 2, 0);
-                addBatchNorm(p + "bn_sc", 64, 0.1f, 1e-5f);
-                addAdd(p + "add");
-                addReLU(p + "r2");
-            }
-            else {
-                // 普通 Block
-                addConv2D(p + "c1", 8, 8, 64, 64, 3, 1, 1);
-                addBatchNorm(p + "bn1", 64, 0.1f, 1e-5f);
-                addReLU(p + "r1");
-                addConv2D(p + "c2", 8, 8, 64, 64, 3, 1, 1);
-                addBatchNorm(p + "bn2", 64, 0.1f, 1e-5f);
-                addAdd(p + "add");
-                addReLU(p + "r2");
-            }
-        }
-
-        // ================= 输出层：改用你现有的 MaxPool =================
-        // addMaxPool2D("pool", 8, 8, 64, 8, 8, 0);
-        addAvgPool2D("pool", 8, 8, 64, 8, 8, 0, false);
-        addFlatten("flatten");
-        addLinear("fc", 64, (int)kNumClasses);
-    }
-
+    CifarVGGModel() {}
     virtual void forward() override {
         auto x = makeInput("x");
 
-        // Stem
-        auto c1 = getLayer("conv1")->forward(x);
-        auto b1 = getLayer("bn1")->forward(c1);
-        auto r1 = getLayer("relu1")->forward(b1);
+        // Stem: 32x32x3 -> 32x32x16
+        auto curr = x.conv2D(16, 3, 1, 1)
+            .batchNorm(16, 0.1f, 1e-5f)
+            .relu();
 
-        auto curr = r1;
-
-        // Stage 1
+        // Stage 1: 32x32x16 -> 32x32x16
         for (int i = 1; i <= 3; ++i) {
-            QString p = QString("s1_b%1_").arg(i);
-            auto out_c1 = getLayer(p + "c1")->forward(curr);
-            auto out_b1 = getLayer(p + "bn1")->forward(out_c1);
-            auto out_r1 = getLayer(p + "r1")->forward(out_b1);
-            auto out_c2 = getLayer(p + "c2")->forward(out_r1);
-            auto out_b2 = getLayer(p + "bn2")->forward(out_c2);
-            auto out_add = getLayer(p + "add")->forward(out_b2, curr);
-            curr = getLayer(p + "r2")->forward(out_add);
+            auto c1 = curr.conv2D(16, 3, 1, 1);
+            auto b1 = c1.batchNorm(16, 0.1f, 1e-5f).relu();
+
+            auto c2 = b1.conv2D(16, 3, 1, 1);
+            auto b2 = c2.batchNorm(16, 0.1f, 1e-5f);
+
+            curr = b2.add(curr).relu();
         }
 
-        // Stage 2
+        // Stage 2: 32x32x16 -> 16x16x32
         for (int i = 1; i <= 3; ++i) {
-            QString p = QString("s2_b%1_").arg(i);
-            auto out_c1 = getLayer(p + "c1")->forward(curr);
-            auto out_b1 = getLayer(p + "bn1")->forward(out_c1);
-            auto out_r1 = getLayer(p + "r1")->forward(out_b1);
-            auto out_c2 = getLayer(p + "c2")->forward(out_r1);
-            auto out_b2 = getLayer(p + "bn2")->forward(out_c2);
-
             if (i == 1) {
-                auto out_sc = getLayer(p + "sc")->forward(curr);
-                auto out_bsc = getLayer(p + "bn_sc")->forward(out_sc);
-                auto out_add = getLayer(p + "add")->forward(out_b2, out_bsc);
-                curr = getLayer(p + "r2")->forward(out_add);
+                auto c1 = curr.conv2D(32, 3, 2, 1);
+                auto b1 = c1.batchNorm(32, 0.1f, 1e-5f).relu();
+
+                auto c2 = b1.conv2D(32, 3, 1, 1);
+                auto b2 = c2.batchNorm(32, 0.1f, 1e-5f);
+
+                auto sc = curr.conv2D(32, 1, 2, 0);
+                auto bsc = sc.batchNorm(32, 0.1f, 1e-5f);
+
+                curr = b2.add(bsc).relu();
             }
             else {
-                auto out_add = getLayer(p + "add")->forward(out_b2, curr);
-                curr = getLayer(p + "r2")->forward(out_add);
+                auto c1 = curr.conv2D(32, 3, 1, 1);
+                auto b1 = c1.batchNorm(32, 0.1f, 1e-5f).relu();
+
+                auto c2 = b1.conv2D(32, 3, 1, 1);
+                auto b2 = c2.batchNorm(32, 0.1f, 1e-5f);
+
+                curr = b2.add(curr).relu();
             }
         }
 
-        // Stage 3
+        // Stage 3: 16x16x32 -> 8x8x64
         for (int i = 1; i <= 3; ++i) {
-            QString p = QString("s3_b%1_").arg(i);
-            auto out_c1 = getLayer(p + "c1")->forward(curr);
-            auto out_b1 = getLayer(p + "bn1")->forward(out_c1);
-            auto out_r1 = getLayer(p + "r1")->forward(out_b1);
-            auto out_c2 = getLayer(p + "c2")->forward(out_r1);
-            auto out_b2 = getLayer(p + "bn2")->forward(out_c2);
-
             if (i == 1) {
-                auto out_sc = getLayer(p + "sc")->forward(curr);
-                auto out_bsc = getLayer(p + "bn_sc")->forward(out_sc);
-                auto out_add = getLayer(p + "add")->forward(out_b2, out_bsc);
-                curr = getLayer(p + "r2")->forward(out_add);
+                auto c1 = curr.conv2D(64, 3, 2, 1);
+                auto b1 = c1.batchNorm(64, 0.1f, 1e-5f).relu();
+
+                auto c2 = b1.conv2D(64, 3, 1, 1);
+                auto b2 = c2.batchNorm(64, 0.1f, 1e-5f);
+
+                auto sc = curr.conv2D(64, 1, 2, 0);
+                auto bsc = sc.batchNorm(64, 0.1f, 1e-5f);
+
+                curr = b2.add(bsc).relu();
             }
             else {
-                auto out_add = getLayer(p + "add")->forward(out_b2, curr);
-                curr = getLayer(p + "r2")->forward(out_add);
+                auto c1 = curr.conv2D(64, 3, 1, 1);
+                auto b1 = c1.batchNorm(64, 0.1f, 1e-5f).relu();
+
+                auto c2 = b1.conv2D(64, 3, 1, 1);
+                auto b2 = c2.batchNorm(64, 0.1f, 1e-5f);
+
+                curr = b2.add(curr).relu();
             }
         }
 
-        // 输出层
-        auto pool = getLayer("pool")->forward(curr);
-        auto flat = getLayer("flatten")->forward(pool);
-        auto out = getLayer("fc")->forward(flat);
+        // 输出头
+        auto pool = curr.avgPool2D(8, 8, 64, 8, 8, 0, false);
+        auto flat = pool.flatten();
+        auto out = flat.linear(64, (int)kNumClasses);
 
         addOutput(out, "y");
     }
@@ -316,9 +241,9 @@ public:
     }
     virtual void forward() override {
         auto x = makeInput("x");
-        auto l1 = getLayer("flat")->forward(x);
-        auto r = getLayer("relu")->forward(l1);
-        auto y = getLayer("l2")->forward(r);
+        auto l1 = getLayer("flat").forward(x);
+        auto r = getLayer("relu").forward(l1);
+        auto y = getLayer("l2").forward(r);
         addOutput(y, "y");
     }
     virtual void declare(FlowBuilder& builder) override {
@@ -373,6 +298,7 @@ int main() {
 
 void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift)
 {
+    batch = batch.view({ batch.dim(0), C * H * W });
     assert(batch.cols() == C * H * W);
     const size_t N = batch.rows();
     Tensor out = Tensor::zero(N, C * H * W);
@@ -381,7 +307,7 @@ void augmentShift(Tensor& batch, size_t C, size_t H, size_t W, int maxShift)
     launchFillUniform(random_values, N * 2);
     launchShiftImg(batch.data_gpu(), out.data_gpu(), N, C, H, W, random_values, maxShift);
     cudaFreeAsync_throw(random_values);
-    batch = out;
+    batch = out.view({ N, C, H, W });
 }
 
 bool randomBoolInt(int true_prob)
@@ -393,6 +319,7 @@ bool randomBoolInt(int true_prob)
 
 void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double flipProbability)
 {
+    batch = batch.view({ batch.dim(0), C * H * W });
     assert(batch.cols() == C * H * W);
     const size_t N = batch.rows();
     bool* isFlip;
@@ -405,11 +332,12 @@ void FlipHorizontally(Tensor& batch, size_t C, size_t H, size_t W, double flipPr
     Tensor out(batch.shape());
     launchFlipHorizontally(batch.data(), out.data(), N, C, H, W, isFlip);
     cudaFreeAsync_throw(isFlip);
-    batch = out;
+    batch = out.view({ N, C, H, W });
     return;
 }
 
 void cutout(Tensor& batch, size_t C, size_t H, size_t W, int L) {
+    batch = batch.view({ batch.dim(0), C * H * W });
     assert(batch.cols() == C * H * W);
     const size_t N = batch.rows();
     float* random_values;
@@ -417,112 +345,15 @@ void cutout(Tensor& batch, size_t C, size_t H, size_t W, int L) {
     launchFillUniform(random_values, N * 2);
     launchCutoutKernel(batch.data_gpu(), N, C, H, W, random_values, L);
     cudaFreeAsync_throw(random_values);
+    batch = batch.view({ N, C, H, W });
 }
 
 void dataAugmentation(Tensor& batch, size_t C, size_t H, size_t W, 
     int maxShift, double flipProbability, int L)
 {
+    batch = batch.view({ batch.dim(0), C * H * W });
     augmentShift(batch, C, H, W, maxShift);
     FlipHorizontally(batch, C, H, W, flipProbability);
     cutout(batch, C, H, W, L);
+    batch = batch.view({ batch.dim(0), C, H, W});
 }
-
-//static constexpr int kPadId = 28;
-//static constexpr int kBosHId = 29;   // hello world. 的开头
-//static constexpr int kBosIId = 30;   // i love you.   的开头
-//static constexpr int kSeqLen = 16;
-//
-//static inline QHash<QChar, int> makeCharToId()
-//{
-//    QHash<QChar, int> m;
-//    for (int i = 0; i < 26; ++i) m[QChar('a' + i)] = i;
-//    m[QChar('.')] = 26;
-//    m[QChar(' ')] = 27;
-//    return m;
-//}
-//
-//// ---------- 训练集 ----------
-//// 返回 { input: {23,16}, label: {23,1} }
-//std::pair<Tensor, Tensor> GenerateSimpleLMDataset()
-//{
-//    const auto c2i = makeCharToId();
-//
-//    struct Sent { QString text; int bosId; };
-//    QVector<Sent> sents = {
-//        { QStringLiteral("hello world."), kBosHId },   // 12 字符
-//        { QStringLiteral("i love you."),  kBosIId },   // 11 字符
-//    };
-//
-//    int N = 0;
-//    for (const auto& s : sents) N += s.text.size();     // 23
-//
-//    QVector<float> hostIn(N * kSeqLen);
-//    QVector<float> hostLb(N);
-//
-//    int r = 0;
-//    for (const auto& s : sents) {
-//        const QString& t = s.text;
-//        const int L = t.size();
-//        for (int k = 0; k < L; ++k) {
-//            float* in = hostIn.data() + r * kSeqLen;
-//            if (k == 0) {
-//                // 15 PAD + BOS（BOS 只出现这一次）
-//                for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
-//                in[kSeqLen - 1] = (float)s.bosId;
-//            }
-//            else {
-//                // 左补 PAD，前 k 个字符靠右对齐
-//                for (int j = 0; j < kSeqLen - k; ++j) in[j] = (float)kPadId;
-//                for (int j = 0; j < k; ++j)
-//                    in[kSeqLen - k + j] = (float)c2i.value(t[j], kPadId);
-//            }
-//            // label = 第 k+1 个字符
-//            hostLb[r] = (float)c2i.value(t[k], kPadId);
-//            ++r;
-//        }
-//    }
-//
-//    Tensor input = Tensor::zero({ N, kSeqLen });
-//    Tensor label = Tensor::zero({ N, 1 });
-//
-//    cudaMemcpyAsync(input.data(), hostIn.constData(),
-//        sizeof(float) * N * kSeqLen, cudaMemcpyHostToDevice, getStream());
-//    cudaMemcpyAsync(label.data(), hostLb.constData(),
-//        sizeof(float) * N, cudaMemcpyHostToDevice, getStream());
-//
-//    return { std::move(input), std::move(label) };
-//}
-//
-//// ---------- 测试集 ----------
-//// 返回 { input: {2,16}, label: {2,1} }，期望输出 'h' / 'i'
-//std::pair<Tensor, Tensor> GenerateSimpleLMTest()
-//{
-//    const auto c2i = makeCharToId();
-//
-//    struct Case { int bosId; QChar expect; };
-//    QVector<Case> cases = {
-//        { kBosHId, QChar('h') },
-//        { kBosIId, QChar('i') },
-//    };
-//
-//    const int M = cases.size();
-//    QVector<float> hostIn(M * kSeqLen);
-//    QVector<float> hostLb(M);
-//
-//    for (int r = 0; r < M; ++r) {
-//        float* in = hostIn.data() + r * kSeqLen;
-//        for (int j = 0; j < kSeqLen - 1; ++j) in[j] = (float)kPadId;
-//        in[kSeqLen - 1] = (float)cases[r].bosId;
-//        hostLb[r] = (float)c2i.value(cases[r].expect, kPadId);
-//    }
-//
-//    Tensor input = Tensor::zero({ M, kSeqLen });
-//    Tensor label = Tensor::zero({ M, 1 });
-//
-//    cudaMemcpyAsync(input.data(), hostIn.constData(),
-//        sizeof(float) * M * kSeqLen, cudaMemcpyHostToDevice, getStream());
-//    cudaMemcpyAsync(label.data(), hostLb.constData(),
-//        sizeof(float) * M, cudaMemcpyHostToDevice, getStream());
-//
-//    return { std::move(input), std::move(label) };
-//}

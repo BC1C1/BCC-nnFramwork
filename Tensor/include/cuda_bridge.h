@@ -70,6 +70,8 @@ extern "C" {
 	void launchGelu1DInplace(float* x, size_t n);
 	void launchGeluBackward1D(float* a, float* grad, float* out, size_t n);
 	void launchGeluBackward1DInpalce(float* a, float* grad, size_t n);
+	void launchDrop1D(float* x, float* rand, float* out, size_t n, float scale, float keep);
+	void launchDrop1DInplace(float* x, float* rand, size_t n, float scale, float keep);
 }
 
 extern "C" {
@@ -112,6 +114,7 @@ extern "C" {
 	void launchCol2im(float* ga, float* gb, size_t N, size_t C, size_t H, size_t W, size_t OH, size_t OW,
 		size_t ksize, size_t stride, size_t padding);
 	void launchSliceRowsByIndex(float* ga, float* gb, size_t M, size_t N, size_t count, const size_t* idx);
+	void launchFillByHash(float* r, size_t n, uint32_t seed, uint32_t layer, uint64_t step);
 	void launchFillNormal(float* dst, size_t n, float mean, float scale);
 	void launchFillUniform(float* dst, size_t n);
 	void launchMaskWithScaleInplace(float* in, float scale, size_t lq, size_t lk, size_t batchDim);

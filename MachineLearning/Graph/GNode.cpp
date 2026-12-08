@@ -45,10 +45,8 @@ VariableNode::VariableNode(const QString& n) : GNode(GNodeType::Variable) {
 
 LinearOperatorNode::LinearOperatorNode(size_t I, size_t O) : GNode(GNodeType::LinearOp), I(I), O(O) {}
 
-Conv2DOperatorNode::Conv2DOperatorNode(size_t H, size_t W, size_t I, size_t O, size_t K, size_t stride, size_t padding)
-	: GNode(GNodeType::Conv2DOp, FusionRole::Producer), H(H), W(W), I(I), O(O),
-	OH((H + 2 * padding - K) / stride + 1),
-	OW((W + 2 * padding - K) / stride + 1), K(K), stride(stride), padding(padding)
+Conv2DOperatorNode::Conv2DOperatorNode(size_t O, size_t K, size_t stride, size_t padding)
+	: GNode(GNodeType::Conv2DOp, FusionRole::Producer), O(O), K(K), stride(stride), padding(padding)
 {
 }
 
@@ -91,7 +89,27 @@ AttentionGNode::AttentionGNode(size_t H)
 {
 }
 
-ParamOperatorNode::ParamOperatorNode(const std::vector<size_t>& shape)
-	: GNode(GNodeType::Param), shape(shape)
+ParamOperatorNode::ParamOperatorNode(OptimizerConfig type, ParamInitConfig config)
+	: GNode(GNodeType::Param), type(type), config(config)
+{
+}
+
+MatmulOperatorNode::MatmulOperatorNode()
+	: GNode(GNodeType::Matmul)
+{
+}
+
+MatTransposeNode::MatTransposeNode()
+	: GNode(GNodeType::MatTranspose)
+{
+}
+
+DropoutGNode::DropoutGNode(float p)
+	: GNode(GNodeType::Dropout), p(p)
+{
+}
+
+LayerNormGNode::LayerNormGNode(float eps)
+	: GNode(GNodeType::LayerNorm), eps(eps)
 {
 }

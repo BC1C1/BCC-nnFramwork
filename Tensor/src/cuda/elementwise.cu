@@ -46,6 +46,14 @@ struct GeluF {
 	}
 };
 
+struct DropF {
+	float keep;
+	float scale;
+	__device__ __forceinline__ float operator()(float a, float r) const {
+		return r < keep ? a * scale : 0.0f;
+	}
+};
+
 namespace {
 	template <typename F, typename = void>
 	struct is_unary_functor : std::false_type {};
@@ -297,5 +305,12 @@ extern "C" {
 	}
 	void launchGeluBackward1DInpalce(float* a, float* grad, size_t n) {
 		launch_ew_1d<GeluBackwardF, true>(a, grad, nullptr, n, GeluBackwardF{});
+	}
+
+	void launchDrop1D(float* x, float* rand, float* out, size_t n, float scale, float keep) {
+		launch_ew_1d<DropF, false>(x, rand, out, n, DropF{ keep, scale });
+	}
+	void launchDrop1DInplace(float* x, float* rand, size_t n, float scale, float keep) {
+		launch_ew_1d<DropF, true>(x, rand, nullptr, n, DropF{ keep, scale });
 	}
 }

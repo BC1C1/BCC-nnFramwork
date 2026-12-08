@@ -9,7 +9,7 @@ public:
 	virtual Tensor backward() override;
 
 private:
-	void reshape(size_t M, size_t N);
+	void reshape(const Tensor& pred);
 private:
 	Tensor pred_cache;
 	Tensor real_cache;

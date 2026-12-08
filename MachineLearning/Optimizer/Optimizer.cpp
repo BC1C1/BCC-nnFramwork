@@ -22,12 +22,9 @@ void Optimizer::step()
 			auto& m = *ps.m;
 			auto& v = *ps.v;
 			auto type = ps.type;
-			assert(w.rows() == g.rows());
-			assert(w.rows() == m.rows());
-			assert(w.rows() == v.rows());
-			assert(w.cols() == g.cols());
-			assert(w.cols() == m.cols());
-			assert(w.cols() == v.cols());
+			assert(w.isSameShape(g));
+			assert(w.isSameShape(m));
+			assert(w.isSameShape(v));
 			switch (type)
 			{
 			case OptimizerConfig::ADAM: {

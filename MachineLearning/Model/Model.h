@@ -20,6 +20,7 @@
 
 #include "Core.h"
 #include "FlowBuilder.h"
+#include "GraphContext.h"
 
 class Model
 {
@@ -33,8 +34,9 @@ protected:
 	virtual void declare(FlowBuilder& builder) = 0;
 public:
 	// basic -- in main
-	GPointer makeInput(const QString& name);
-	void addOutput(GPointer var, const QString& name);
+	FakeTensor makeInput(const QString& name);
+	FakeTensor makeParam(const QString& name, const std::vector<size_t>& shape, InitConfig config, OptimizerConfig type = OptimizerConfig::ADAMW);
+	void addOutput(const FakeTensor& var, const QString& name);
 	void setBatchsize(size_t newSize);
 	void setValidRadio(double ratio);
 	void setPrintCallBack(std::function<void(const QString&)> func) { this->outputFunc = func; }
@@ -49,20 +51,19 @@ public:
 	// optimizer -- in main or init
 	void setAdamAsOptimizer(double lr = 0.001, double beta1 = 0.9, double beta2 = 0.999, double eps = 1e-8, double weight_decay = 0);
 	// layer -- in init
-	GPointer getLayer(const QString& name);
-	void addLinear(const QString& name, size_t I, size_t O);
-	void addReLU(const QString& name);
-	void addConv2D(const QString& name, size_t H, size_t W, size_t I, size_t O, 
-		size_t K, size_t stride, size_t padding);
-	void addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
+	FakeTensor getLayer(const QString& name);
+	FakeTensor addLinear(const QString& name, size_t I, size_t O);
+	FakeTensor addReLU(const QString& name);
+	FakeTensor addConv2D(const QString& name, size_t O, size_t K, size_t stride, size_t padding);
+	FakeTensor addMaxPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
 		size_t padding = 0);
-	void addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
+	FakeTensor addAvgPool2D(const QString& name, size_t H, size_t W, size_t C, size_t K, size_t stride,
 		size_t padding, bool isCountPad);
-	void addFlatten(const QString& name);
-	void addAdd(const QString& name);
-	void addBatchNorm(const QString& name, size_t C, float momentum, float eps);
-	void addEmbedding(const QString& name, size_t V, size_t D);
-	void addAttention(const QString& name, size_t H = 1);
+	FakeTensor addFlatten(const QString& name);
+	FakeTensor addAdd(const QString& name);
+	FakeTensor addBatchNorm(const QString& name, size_t C, float momentum, float eps);
+	FakeTensor addEmbedding(const QString& name, size_t V, size_t D);
+	FakeTensor addAttention(const QString& name, size_t H = 1);
 	// run -- in main
 	void run();
 private:
@@ -75,15 +76,15 @@ private:
 private:
 	Core core;
 private:
-	Graph graph;
-	QHash<QString, GPointer> layers;
-	//QHash<QString, QString> lossConfig;
+	GraphContext context;
+	//Graph graph;
+	//QHash<QString, GPointer> layers;
 	QHash<QString, NameAndConfig> lossFunctionNameAndConfig;
 	NameAndConfig defaultLossAndConfig;
-	//QString defaultLoss;
 	NameAndConfig optimizerWithConfig;
 	QHash<QString, Tensor> dataSet;
 	QHash<QString, Tensor> testset;
+	//QHash<QString, ParamInitConfig> freeParamsInitConfig;
 	size_t batchsize;
 	bool isBuilded;
 	double ratio;

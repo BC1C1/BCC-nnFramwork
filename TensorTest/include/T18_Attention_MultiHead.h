@@ -403,7 +403,8 @@ inline void t18_4()
     upload(x, hx);
 
     for (size_t H : heads) {
-        MultiHeadAttentionOp op(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H });
+        MultiHeadAttentionOp op(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H },
+                                QString("T18_mha_%1").arg(H));
         Operator& base = op;
 
         QVector<Tensor> y;
@@ -461,7 +462,8 @@ inline void t18_5()
     Tensor x({ B, S, D });
     upload(x, hx);
 
-    MultiHeadAttentionOp op(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H });
+    MultiHeadAttentionOp op(MultiHeadAttentionOp::MultiHeadAttentionConfig{ H },
+                            QString("T18_mha_bw"));
     Operator& base = op;
 
     QVector<Tensor> y;

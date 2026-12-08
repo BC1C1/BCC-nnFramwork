@@ -45,6 +45,8 @@
 #include "T18_Attention_MultiHead.h"
 #include "T19_LayerNorm.h"
 #include "T20_ReduceTo.h"
+#include "T21_FineGrainedOp.h"
+#include "T22_EndToEnd.h"
 
 namespace tt {
 
@@ -87,6 +89,8 @@ inline void runAll()
     runT18();
     runT19();
     runT20();
+    runT21();
+    runT22();
 }
 
 } // namespace tt

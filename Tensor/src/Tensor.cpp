@@ -149,10 +149,25 @@ Tensor Tensor::zero(const Array& shape)
     return ret;
 }
 
-Tensor Tensor::randn(const Array& shape, float scale)
+Tensor Tensor::randn(const Array& shape, float scale, uint64_t seed)
 {
     Tensor ret(shape);
-    launchFillNormal(ret.data(), ret.size(), 0.0f, scale);
+    //launchFillNormal(ret.data(), ret.size(), 0.0f, scale);
+    curandGenerator_t g;
+    curandCreateGenerator(&g, CURAND_RNG_PSEUDO_DEFAULT);
+    curandSetPseudoRandomGeneratorSeed(g, seed);
+    curandSetStream(g, getStream());
+    auto s = ret.size();
+    if (s % 2 == 0)
+        curandGenerateNormal(g, ret.data(), ret.size(), 0.0f, scale);
+    else {
+        float* temp;
+        cudaMallocAsync_throw(&temp, sizeof(float) * (s + 1));
+        curandGenerateNormal(g, temp, s + 1, 0.0f, scale);
+        cudaMemcpyAsync(ret.data(), temp, sizeof(float) * s, cudaMemcpyDeviceToDevice, getStream());
+        cudaFreeAsync_throw(temp);
+    }
+    curandDestroyGenerator(g);
     return ret;
 }
 
@@ -354,15 +369,16 @@ Tensor Tensor::sliceRowsByIndex(const std::vector<size_t>& indexes) const
 
 Tensor Tensor::sliceRowsByIndex(size_t* indexes, size_t n) const
 {
-    if (isMatrix()) {
-        const size_t M = dim(0);
-        const size_t c = dim(1);
-        Tensor ret((int)n, (int)c);
-        if (n == 0) return ret;
-        launchSliceRowsByIndex(data(), ret.data(), M, c, n, indexes);
-        return ret;
-    }
-    throw std::runtime_error("TODO:");
+    if (rank() == 0) throw std::runtime_error("unexpected rank");
+    Array temp(view_.getShape().size());
+    std::copy(view_.getShape().begin(), view_.getShape().end(), temp.begin()); // const Array&
+    const size_t c = size() / dim(0);
+    const size_t M = dim(0);
+    Tensor ret(n, c);
+    if (n == 0) return ret;
+    launchSliceRowsByIndex(data(), ret.data(), M, c, n, indexes);
+    temp[0] = n;
+    return ret.view({ temp });
 }
 
 
@@ -625,6 +641,17 @@ Tensor Tensor::sqrt(const Tensor& A)
     return __ew_1in__<EW_1IN_TYPE::SQRT>(A);
 }
 
+Tensor Tensor::drop(const Tensor& x, const Tensor& rand, float p)
+{
+    if (p == 0) return x;
+    if (!x.isContiguous()) throw std::runtime_error("x must be contiguous in drop");
+    if (p < 0 || p >= 1) throw std::runtime_error("unexpected p in function: drop");
+    if (!x.isSameShape(rand)) throw std::runtime_error("dismatch for x and rand in function: drop");
+    Tensor result = Tensor::noInitLike(x);
+    launchDrop1D(x.data(), rand.data(), result.data(), x.size(), 1.0f / (1 - p), 1 - p);
+    return result;
+}
+
 Tensor& Tensor::add_ew_inplace(Tensor& A, const Tensor& B)
 {
     return __ew_2in_inplace__<EW_2IN_TYPE::ADD>(A, B);
@@ -670,9 +697,30 @@ Tensor& Tensor::sqrt_inplace(Tensor& A)
     return __ew_1in_inplace__<EW_1IN_TYPE::SQRT>(A);
 }
 
+Tensor& Tensor::drop_inplace(Tensor& x, const Tensor& rand, float p)
+{
+    if (p == 0) return x;
+    if (!x.isContiguous()) throw std::runtime_error("x must be contiguous in drop");
+    x.detach();
+    if (p < 0 || p >= 1) throw std::runtime_error("unexpected p in function: drop_inplace");
+    if (!x.isSameShape(rand)) throw std::runtime_error("dismatch for x and rand in function: drop_inplace");
+    launchDrop1DInplace(x.data(), rand.data(), x.size(), 1.0f / (1 - p), 1 - p);
+    return x;
+}
+
 Tensor& Tensor::sqrt()
 {
     return Tensor::sqrt_inplace(*this);
+}
+
+Tensor& Tensor::drop_inplace(const Tensor& rand, float p)
+{
+    return Tensor::drop_inplace(*this, rand, p);
+}
+
+Tensor Tensor::drop(const Tensor& rand, float p) const
+{
+    return drop(*this, rand, p);
 }
 
 Tensor Tensor::operator+(const Tensor& other) const

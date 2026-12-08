@@ -29,9 +29,11 @@ find_package(CUDAToolkit REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(Qt5 REQUIRED COMPONENTS Core)
 
-add_subdirectory(Tensor) 
+add_subdirectory(Tensor)
+# TensorTest 现在链接 MachineLearningLib（端到端测试需要整个 VM），
+# 所以 MachineLearning 必须先定义，否则 target 找不到。
+add_subdirectory(MachineLearning)
 add_subdirectory(TensorTest)
 
 # add_subdirectory(Matrix)
 # add_subdirectory(MatrixTest)
-add_subdirectory(MachineLearning)

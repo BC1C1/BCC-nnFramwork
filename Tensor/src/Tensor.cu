@@ -19,6 +19,18 @@ __device__ __forceinline__ long cdiv(long a, long b) {
 	return -fdiv_floor(-a, b);
 }
 
+__device__ __forceinline__ uint32_t hash32(uint32_t x) {   // murmur/PCG finalizer
+	x ^= x >> 16; x *= 0x7feb352dU;
+	x ^= x >> 15; x *= 0x846ca68bU;
+	x ^= x >> 16; return x;
+}
+
+// mask 只由 (seed, 步数, 层, 元素下标) 决定，和调用了几次、谁先谁后无关
+__device__ __forceinline__ float u01(uint32_t seed, uint32_t layer, uint64_t step, uint64_t i) {
+	uint32_t h = hash32(seed ^ hash32(layer ^ hash32((uint32_t)step ^ hash32((uint32_t)i ^ (uint32_t)(i >> 32)))));
+	return (h >> 8) * (1.0f / 16777216.0f);   // 24 bit，正好落 [0,1)
+}
+
 // gather kernel
 __global__ void gatherKernel(const float* __restrict__ src, float* __restrict__ dst, size_t offset, int rank,
 	std::array<size_t, MAX_RANK> shape, std::array<size_t, MAX_RANK> stride, size_t numel) {
@@ -542,6 +554,17 @@ extern "C" void launchSliceRowsByIndex(float* ga, float* gb, size_t M, size_t N,
 }
 
 // random
+__global__ void fillByHash(float* r, size_t n, uint32_t seed, uint32_t layer, uint64_t step) {
+	size_t i = blockIdx.x * blockDim.x + threadIdx.x;   // i = 张量里的第几个元素
+	if (i >= n) return;
+	r[i] = u01(seed, layer, step, i);                    // 每个 i 给一个独立的 [0,1)
+}
+
+extern "C" void launchFillByHash(float* r, size_t n, uint32_t seed, uint32_t layer, uint64_t step) {
+	unsigned threads = 256, blocks = (n + threads - 1) / threads;
+	fillByHash << <blocks, threads, 0, getStream() >> > (r, n, seed, layer, step);
+}
+
 extern "C" void launchFillNormal(float* dst, size_t n, float mean, float scale) {
 	if (n == 0) return;
 	auto gen = getRandnGenerator();

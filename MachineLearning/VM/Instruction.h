@@ -16,8 +16,8 @@ enum class Code {
 	STORE_VAR,			// [obj] -> []
 	STORE_ATTR,			// [obj, caller] -> [] operand = attribute name
 	CREATE_OP,			// [stringObject] -> [operatorObject]
-	FORWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
-	BACKWARD,			// [listObject, operatorObject] -> [MatrixObj1, MatrixObj2 ...]
+	FORWARD,			// [listObject, operatorObject] -> [listObject]
+	BACKWARD,			// [listObject, operatorObject] -> [listObject]
 	UPDATE,				// [optimizerObject] -> []
 	INITORACCUMULATE,	// if operand is in environment, add in place, else assign. [obj] -> []
 	CREATE_LOSS,		// [strobj(outputname), strobj(lossobj)] -> [lossObj]

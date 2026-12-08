@@ -147,6 +147,18 @@ constexpr double kExactTol = 1e-12;
 #define TT_ENABLE_REDUCETO_TEST 1
 #endif
 
+// T21 细粒度算子（Matmul / Add / Transpose / GeLU）：Op 层对拍 Tensor 层。
+// 这四个都不持有参数，是 Linear 拆开之后的零件。
+#ifndef TT_ENABLE_FINEGRAINED_TEST
+#define TT_ENABLE_FINEGRAINED_TEST 1
+#endif
+
+// T22 端到端：从 FakeTensor 建图一路走到 VM 执行。需要 MachineLearningLib
+// （Parser / Compiler / Interpreter / Model），TensorTest 已经链上了。
+#ifndef TT_ENABLE_E2E_TEST
+#define TT_ENABLE_E2E_TEST 1
+#endif
+
 // T14 是吞吐基准而不是正确性测试。默认开；只想验对拍可以设环境变量
 // TT14_CORRECT_ONLY=1，跳过计时部分。
 #ifndef TT_ENABLE_MATMULBENCH_TEST
