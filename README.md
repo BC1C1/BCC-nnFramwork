@@ -6,11 +6,49 @@
 
 先说清楚它是什么，免得读的人误会。
 
-它不是给别人的框架。起点很具体：把 ResNet 跑起来，而且沿途每一块都自己写。训练循环之所以没有写死在 C++ 里、而是被拆成一段脚本交给虚拟机执行，理由也很实际——写死的循环改一次就要重编一次，试错太慢。
+它不是给别人的框架。起点很具体：把 ResNet 跑起来，而且沿途每一块都自己写；这是为了理解 PyTorch 等框架如何工作而做的探索，并非为了替代什么。训练循环由 `declare()` 声明，再被拆成一段脚本交给虚拟机执行。
 
 所谓"框架"是这条路上的副产品：想要可改的训练循环，才有了 VM 和 DSL；想让算子和循环解耦，才有了静态图和 parser。它现在的水平是"我自己的实验能跑顺"，接口按需要随手改，不保证向后兼容，也没打算保证。要找能直接用的框架，PyTorch 比它合适。
 
 前身是 Digit Recognition：MNIST 上的 C++/Qt 实现，CPU + AVX2 手写 GEMM，测试集 98.99%。迁到 CUDA、把层换成算子、再加上脚本化的训练循环之后，才成了现在这样。
+
+## 常见问题（FAQ）
+
+**这是想替代 PyTorch 吗？**
+
+不是。这是为了理解 PyTorch 等框架如何工作而做的探索，并非为了替代什么。
+
+**静态图为什么还能写 while、if 和学习率调度？**
+
+继承 `Model` 后重写的两个函数都是声明：`forward()` 声明网络结构，`declare()` 声明训练流程。静态的是网络拓扑；循环、分支、学习率调度和 `observe` 回调属于训练流程。现在 `declare()` 里的 `if`／`while` 主要用来构建训练循环，还不能控制某一层是否执行——想按条件跳过层或冻结部分参数，要等 `forward()` 里也能写 `if`。声明本身不执行计算，`run()` 之后才建图、解析、编译为字节码并交给虚拟机执行。
+
+**训练循环都用 DSL 了，为什么改 `main.cpp` 还要重编？**
+
+重编并不慢。只改 `main.cpp`，增量编译约一两秒，比启动 Python 虚拟机还快；命令行下更快，Visual Studio 里因为 IDE 自身有开销会稍慢一些，但仍比虚拟机快。改 `Operator` 约需 30 秒，不过那属于改动框架，也可以说目前框架缺少用户自定义算子的能力。
+
+**解释执行、不开优化，会拖慢训练吗？**
+
+不会。虚拟机开销很小，CUDA launch 又是异步的；在用来验证框架的模型上，CPU 并不是性能瓶颈。开不开优化跑下来的速度差不多：ResNet-20 在 CIFAR-10 和 CIFAR-100 上，单 batch 时间和总体时间都没看出下降。不过这只是秒表计时，没有具体测量数据，不能算严格 benchmark。
+
+**又编译又解释，这里的“编译”指什么？**
+
+“编译”是解释器的一环，不是这个框架的称呼：`Parser` 把图转成 AST，`Compiler` 把 AST 转成字节码，再由 `Interpreter` 执行。
+
+**`Tensor` 负责自动微分吗？**
+
+不负责。`Tensor` 是纯数据结构，按 C++ 的习惯在上面提供了一些算法并调用 kernel；自动微分是框架的能力。
+
+**Tensor 拷贝会不会带来很多复制？**
+
+不会。拷贝只共享 `Storage`，`fill()`、`iadd()` 这类原地写会先 `detach()`；只有存储仍被共享（引用计数大于 1）时才真正复制。平时不需要为了防污染显式 `clone()`：COW 只是把复制推迟到确实要写的时候，减少不必要的开销。
+
+**梯度累加不是已经做了吗？**
+
+已有的是多输出算子反向时对梯度的累加，不是跨 batch 的梯度累积——在这个框架里这是两个部分：前者有，后者没有。
+
+**速度比 cuBLAS / cuDNN 快吗？**
+
+肯定不如成熟算子库。虽然做了一些优化。这个项目不以吞吐率为目标。
 
 ## 成绩
 
@@ -119,6 +157,8 @@ tableBuilder.save();
 
 ### 测试
 
+`TensorTest` 的测试代码由 AI 生成。
+
 ```bash
 ./build/TensorTest/Release/TensorTest.exe
 ```
@@ -200,7 +240,7 @@ tools/loc.py            代码行数统计小工具
 几条必须知道的约定：
 
 - **`data()` 返回的是"这个视图第一个元素的地址"**，即 `data_gpu() + offset()`。直接拿 `data_gpu()` 只在 `offset == 0` 时才对。
-- **拷贝共享存储**。`Tensor b = a;` 之后两者指向同一块显存；`fill()` / `iadd()` 这类原地写会先 `detach()`，触发 COW 复制。要独立副本用 `clone()`。
+- **拷贝共享存储，写入时才 COW**。`Tensor b = a;` 之后两者指向同一块显存；`fill()` / `iadd()` 这类原地写会先 `detach()`，引用计数大于 1 时才真正复制。平时不需要为了防污染显式 `clone()`：COW 只是把复制推迟到确实要写的时候，减少不必要的开销；要无条件拿到独立副本仍可用 `clone()`。
 - **视图是零拷贝的**。`transpose()` 只改 stride；`broadcastTo()` 把广播维的 stride 置 0。`view()` 要求连续（否则抛 `discontiguous tensor cannot get view`），`reshape()` 会自动 `contiguous()` 兜底。
 - **`col2im` 的输出必须先清零**。它的 kernel 是散射累加（同一位置会被多个 patch 命中），而 `cudaMallocAsync` 不清零，调用方要先 `Tensor::zero(...)`。
 
@@ -302,6 +342,8 @@ struct OperatorParam { Tensor *w, *g, *m, *v; OptimizerConfig type; };
 
 Parser 由端口反推整张图：从 `graph.outputs` 做 DFS 后序遍历（带环检测），为每个算子生成两条语句——`[out] = op([in], True)` 和 `[!in_@grad] = op([!out_@grad], False)`。反向语句整体倒序，loss 的反向排在最前。
 
+`builder.forward()` 每次调用都会把整张图的前向语句拼一份进 AST；在 `declare()` 里写两次，字节码里就有两份，VM 会执行两次。
+
 **指令集**（`Instruction.h` 的 `enum class Code`）是栈式的，37 条，分这几类：
 
 | 类别 | 指令 |
@@ -319,7 +361,7 @@ Parser 由端口反推整张图：从 `graph.outputs` 做 DFS 后序遍历（带
 
 **模板与观察点**。`makeTrainTemplate()` / `makePridictTemplate()` 只是两个现成的骨架，用不用随你：它们把"for epoch → while batch"这个常见形状固定下来，并留出七个插入点（`init`、`before_body`、`before_phase1`、`after_phase1`、`before_phase2`、`after_phase2`、`after_body`）。
 
-现在 `main.cpp` 没走插入点，用的是更新的 `observe` 机制：脚本里写 `builder.observe("data_augmentation", { Var("x") })`，C++ 侧用 `builder.addObserveFunc("data_augmentation", fn)` 注册回调，执行到 `OBSERVE` 时回调能直接读写当前环境里的张量。验证集统计、测试集统计、数据增广都挂在这上面。
+现在 `main.cpp` 没走插入点，用的是更新的 `observe` 机制：脚本里写 `builder.observe("data_augmentation", { Var("x") })`，C++ 侧用 `builder.addObserveFunc("data_augmentation", fn)` 注册回调，执行到 `OBSERVE` 时回调能直接读写当前环境里的张量。回调收到的 `RefTable` 指向当前运行时环境（`Ref` 是“环境指针 + 变量名”），不是张量的快照，所以回调里的修改对后续语句可见。验证集统计、测试集统计、数据增广都挂在这上面。
 
 **模板不是必须走的路径。** `declare()` 里真正必须做的事只有一件：把 AST 塞进 `builder`（`addStage`），`integrate()` 时会把它们和 `parseAllDefines()` 的结果拼成一个 block。现在 `main.cpp` 用的是链式 DSL：
 
@@ -386,7 +428,7 @@ class CifarVGGModel : public Model {
 
 ## 测试
 
-`TensorTest` 有 20 组，从张量语义一路覆盖到算子反向：
+`TensorTest` 的测试代码由 AI 生成。它有 20 组，从张量语义一路覆盖到算子反向：
 
 | 组 | 内容 |
 | --- | --- |
@@ -395,7 +437,7 @@ class CifarVGGModel : public Model {
 | T2 | 拷贝语义与 COW |
 | T3 | gather kernel |
 | T4 | 加法族与广播分派 |
-| T5 | clone（**已知未实现**，所以这组会失败） |
+| T5 | clone（深拷贝与独立存储） |
 | T6 | 视图：transpose / contiguous |
 | T7 | 构造、填充、逐元素运算 |
 | T8 | 矩阵乘（batch / NN / NT / TN / TT） |
@@ -411,7 +453,7 @@ class CifarVGGModel : public Model {
 | T18 | 多头 Attention（语义对拍 / 头隔离） |
 | T19 | LayerNorm（前向对拍 / 平移不变 / 中心差分 / 退化输入） |
 
-两条约定：T14 是吞吐基准，**必须在 GPU 空闲时跑**，否则数字没有意义（只想验对拍设 `TT14_CORRECT_ONLY=1` 跳过计时）；T5 的 clone 还没实现，所以默认全跑时退出码不会是 0，这是已知状态。
+约定：T14 是吞吐基准，**必须在 GPU 空闲时跑**，否则数字没有意义（只想验对拍设 `TT14_CORRECT_ONLY=1` 跳过计时）。
 
 ## 已知限制
 
@@ -420,9 +462,11 @@ class CifarVGGModel : public Model {
 **没做完的：**
 
 - **多 batch 的梯度合并没实现**，见"关键机制"第一条。
+- **多输出算子还不能丢弃某一路输出**。现在没有为未使用的输出做处理；计划是自动填充无效节点作为输出，并给每个无效输出设置一个无效损失函数：它的 forward 不做计算，反向提供同形状的零张量。
+- **按条件跳过层、冻结部分参数还做不到**：`declare()` 的 `if`／`while` 目前用于搭建训练循环，`forward()` 里还不能写 `if`。
 - **SGD 没接进 VM**。`SGD.h/cpp` 编译了，也 include 了，但 `OptimizerObject` 只认 `"Adam"`。
 - **Matmul / LayerNorm / GeLU 停在算子层**。`Model` 没有对应的 `add*`，`OperatorObject` 工厂也没注册；`LayerNormOp` 只有 T19 在测，`GeLUOp` 连测试都没有。
-- **`clone()` 没实现**，T5 一直红着。
+- **DSL 的自定义能力有限**：`declare()` 里能用的是已经实现的内置函数和指令，想加新语法或指令要扩展虚拟机。表达式的求值顺序沿用 C++。
 - **没有 checkpoint**，也没有从断点继续的路径。
 - **没有 cuBLAS 对照基准**。想看自己手写的 GEMM 差多少，得另外搭。
 
@@ -433,8 +477,8 @@ class CifarVGGModel : public Model {
 - **split-K 的 `atomicAdd` 破坏逐位可复现**。同一实验跑两次，末位可能不同。
 - **`Code::LT` 是死指令**。`BinaryOp` 里已经没有 `LT`，编译器不会生成它，但枚举和解释器里还留着位置；`<=` 现在是真的 `<=`（`Code::LE`），不再是旧的"`<=` 被当成 `<`"。
 - **`declare()` 里的 `patience` / `noImprove` 是残留**，没有任何地方读。
-- **全量数据常驻显存**（CIFAR-10 训练集约 600 MB），加上激活值，ResNet-20、batch 64 大约 2.5 GB。样本数受显存限制。
-- **Debug 和 Release 跑起来几乎一样快**。瓶颈在 GPU：解释器每条指令只是几次指针比较和几十次乘加，一个 batch 的 host 开销是微秒级；CUDA launch 又是异步的，CPU 早跑在 GPU 前面。只有 host 成为瓶颈时（很小的网络、或大量同步点）才会显出差别。
+- **显存没有做优化**：全量数据常驻显存（CIFAR-10 训练集约 600 MB），激活也全部保留；ResNet-20、batch 64 大约 2.5 GB，样本数受显存限制。张量的释放走包装过的 `cudaFreeAsync`。
+- **Debug 和 Release 跑起来几乎一样快**（ResNet-20 在 CIFAR-10/100 上的秒表计时，没有严格测过）。瓶颈在 GPU：解释器每条指令只是几次指针比较和几十次乘加，一个 batch 的 host 开销是微秒级；CUDA launch 又是异步的，CPU 早跑在 GPU 前面。只有 host 成为瓶颈时（很小的网络、或大量同步点）才会显出差别。
 - **`Matrix` / `MatrixTest` / `Layers` 是历史遗留**，不再编译，但还在树里。
 
 ## 扩展指南
@@ -461,3 +505,4 @@ class CifarVGGModel : public Model {
 - 仓库记录的是边学边写的过程，保留了注释、实验痕迹和计时输出；代码风格不统一是常态。
 - 数据集与编译产物不入库。
 - 这份 README 在 2026-12-04 按当时的代码重写过一遍。上一版停在 11 月 12 日，之后的 7 个提交（CIFAR-100、余弦退火、可配 wd、embedding/attention）都没反映进去；以后如果又漂了，以代码和 `D:/DSHWS/ML/实验记录` 为准。
+
